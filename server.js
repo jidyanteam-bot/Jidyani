@@ -1,0 +1,773 @@
+'use strict';
+/* =====================================================================
+   Marketing Pro — shared server
+   Zero-dependency Node.js (>= 22.13) server: HTTP API + SQLite storage.
+   Every rule that matters (login, roles, permissions, sale conditions,
+   code uniqueness, order numbers) is enforced here, not on the device.
+   ===================================================================== */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+const ReceiptCore = require('./lib/receipt-core');
+
+const VERSION = '1.1.0';
+const PORT = +process.env.PORT || 8080;
+const HOST = process.env.HOST || '0.0.0.0';
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const PUBLIC_DIR = path.resolve(process.env.PUBLIC_DIR || path.join(__dirname, 'public'));
+const SESSION_HOURS = +process.env.SESSION_HOURS || 12;
+const ORIGINS = (process.env.CORS_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const RECEIPT_MODEL = 'claude-opus-5-5';
+const RECEIPT_AI = !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+const RECEIPT_MAX_BYTES = 6 * 1024 * 1024;
+const RECEIPTS_PER_HOUR = +process.env.RECEIPTS_PER_HOUR || 30;
+
+const STORES = ['users', 'coupons', 'customers', 'orders', 'payouts', 'campaigns'];
+const PERMS = ['viewReports', 'exportReports', 'aiInsights', 'editCode', 'createCodes', 'recordSales', 'viewCustomers'];
+const DEFAULT_PERMS = { viewReports: true, exportReports: true, aiInsights: true, editCode: true, createCodes: false, recordSales: true, viewCustomers: false };
+const PAY_BANKS = ['bok', 'faisal', 'omdurman', 'khartoumIslamic', 'blueNile', 'baraka', 'tadamon', 'sfb', 'shamal', 'saudiSudanese', 'animal', 'farmers', 'workers', 'savings', 'agric', 'alnile', 'mashreq', 'other'];
+const ORDER_STATUS = ['completed', 'pending', 'refunded', 'rejected'];
+const CODE_RE = /^[A-Z0-9]{7}$/;
+const USER_RE = /^[a-z0-9_.]{3,20}$/;
+const MIN_PW = 6;
+
+/* ---------------- Storage ---------------- */
+fs.mkdirSync(DATA_DIR, { recursive: true });
+// In containers a mounted disk is often owned by root: when started as root, hand the data
+// folder to an unprivileged user (RUN_AS, default "node") and drop root before opening anything.
+if (process.getuid && process.getuid() === 0 && process.env.RUN_AS !== 'root') {
+  const name = process.env.RUN_AS || 'node';
+  let ids = null;
+  try { const line = fs.readFileSync('/etc/passwd', 'utf8').split('\n').find(l => l.startsWith(name + ':')); if (line) { const p = line.split(':'); ids = { uid: +p[2], gid: +p[3] }; } } catch { /* no passwd file */ }
+  if (ids) {
+    const own = d => { fs.chownSync(d, ids.uid, ids.gid); for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); e.isDirectory() ? own(f) : fs.chownSync(f, ids.uid, ids.gid); } };
+    own(DATA_DIR);
+    process.setgroups([ids.gid]); process.setgid(ids.gid); process.setuid(ids.uid);
+  }
+}
+const db = new DatabaseSync(path.join(DATA_DIR, 'marketing.db'));
+db.exec(`
+  PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = OFF;
+  CREATE TABLE IF NOT EXISTS records (store TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, data TEXT, PRIMARY KEY (store, id));
+  CREATE INDEX IF NOT EXISTS records_rev ON records (rev);
+  CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
+  CREATE TABLE IF NOT EXISTS secrets (user_id TEXT PRIMARY KEY, kind TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT);
+  CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, order_id TEXT, mime TEXT NOT NULL, data BLOB NOT NULL, sha256 TEXT NOT NULL, extracted TEXT, ai_error TEXT, created INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS receipts_sha ON receipts (sha256);
+  CREATE INDEX IF NOT EXISTS receipts_order ON receipts (order_id);
+  CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, user_id TEXT, action TEXT NOT NULL, store TEXT, rec_id TEXT, ip TEXT, detail TEXT);
+`);
+const Q = {
+  upsert: db.prepare('INSERT INTO records (store, id, rev, deleted, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (store, id) DO UPDATE SET rev = excluded.rev, deleted = excluded.deleted, data = excluded.data'),
+  since: db.prepare('SELECT store, id, deleted, data FROM records WHERE rev > ? ORDER BY rev'),
+  kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),
+  kvSet: db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value'),
+  secGet: db.prepare('SELECT * FROM secrets WHERE user_id = ?'),
+  secSet: db.prepare('INSERT INTO secrets (user_id, kind, salt, hash) VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET kind = excluded.kind, salt = excluded.salt, hash = excluded.hash'),
+  secDel: db.prepare('DELETE FROM secrets WHERE user_id = ?'),
+  secAll: db.prepare('SELECT * FROM secrets'),
+  sesNew: db.prepare('INSERT INTO sessions (token, user_id, created, expires, ip) VALUES (?, ?, ?, ?, ?)'),
+  sesGet: db.prepare('SELECT * FROM sessions WHERE token = ?'),
+  sesTouch: db.prepare('UPDATE sessions SET expires = ? WHERE token = ?'),
+  sesDel: db.prepare('DELETE FROM sessions WHERE token = ?'),
+  sesDelUser: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
+  sesDelUserExcept: db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?'),
+  sesPurge: db.prepare('DELETE FROM sessions WHERE expires < ?'),
+  rcNew: db.prepare('INSERT INTO receipts (id, user_id, order_id, mime, data, sha256, extracted, ai_error, created) VALUES (?, ?, NULL, ?, ?, ?, NULL, NULL, ?)'),
+  rcGet: db.prepare('SELECT id, user_id, order_id, mime, sha256, extracted, ai_error, created FROM receipts WHERE id = ?'),
+  rcImg: db.prepare('SELECT mime, data, user_id, order_id FROM receipts WHERE id = ?'),
+  rcBySha: db.prepare('SELECT id, user_id, order_id, extracted, ai_error FROM receipts WHERE sha256 = ?'),
+  rcSetEx: db.prepare('UPDATE receipts SET extracted = ?, ai_error = ? WHERE id = ?'),
+  rcLink: db.prepare('UPDATE receipts SET order_id = ? WHERE id = ?'),
+  rcDelOrder: db.prepare('DELETE FROM receipts WHERE order_id = ?'),
+  rcDelAllLinked: db.prepare('DELETE FROM receipts WHERE order_id IS NOT NULL'),
+  rcPurge: db.prepare('DELETE FROM receipts WHERE order_id IS NULL AND created < ?'),
+  rcCountUser: db.prepare('SELECT COUNT(*) AS n FROM receipts WHERE user_id = ? AND created > ?'),
+  audit: db.prepare('INSERT INTO audit (ts, user_id, action, store, rec_id, ip, detail) VALUES (?, ?, ?, ?, ?, ?, ?)')
+};
+const kvGet = k => { const r = Q.kvGet.get(k); return r ? r.value : null; };
+const kvSet = (k, v) => Q.kvSet.run(k, v);
+
+const mem = Object.fromEntries(STORES.map(s => [s, new Map()]));
+for (const r of db.prepare('SELECT store, id, data FROM records WHERE deleted = 0').all()) if (mem[r.store]) mem[r.store].set(r.id, JSON.parse(r.data));
+const defaultMeta = () => ({ id: 'settings', company: '', currency: 'USD', defaultDiscount: 10, defaultCommission: 10, allowSignup: true, nextOrderNo: 10001, demo: false, saleRules: { minAmount: 0, maxAmount: 0, maxDays: 7, dailyLimit: 0, requireReceipt: true }, receiptAccounts: '' });
+let meta = Object.assign(defaultMeta(), JSON.parse(kvGet('meta') || '{}'));
+let rev = Math.max(db.prepare('SELECT MAX(rev) AS m FROM records').get().m || 0, +kvGet('rev') || 0);
+
+function tx(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  const snapshot = { rev, meta: JSON.stringify(meta), touched: [] };
+  try { const r = fn(snapshot); db.exec('COMMIT'); return r; }
+  catch (e) {
+    db.exec('ROLLBACK');
+    // restore in-memory state touched during the failed transaction
+    rev = snapshot.rev; meta = JSON.parse(snapshot.meta);
+    for (const [store, id, prev] of snapshot.touched.reverse()) prev ? mem[store].set(id, prev) : mem[store].delete(id);
+    throw e;
+  }
+}
+let curTx = null;
+function writeRec(store, rec) {
+  rev++;
+  if (curTx) curTx.touched.push([store, rec.id, mem[store].get(rec.id)]);
+  Q.upsert.run(store, rec.id, rev, 0, JSON.stringify(rec));
+  mem[store].set(rec.id, rec);
+  kvSet('rev', String(rev));
+  return rec;
+}
+function delRec(store, id) {
+  if (!mem[store].has(id)) return;
+  rev++;
+  if (curTx) curTx.touched.push([store, id, mem[store].get(id)]);
+  Q.upsert.run(store, id, rev, 1, null);
+  mem[store].delete(id);
+  kvSet('rev', String(rev));
+}
+function saveMeta() { rev++; meta.rev = rev; kvSet('meta', JSON.stringify(meta)); kvSet('rev', String(rev)); }
+function inTx(fn) { return tx(s => { curTx = s; try { return fn(); } finally { curTx = null; } }); }
+
+/* ---------------- Passwords & sessions ---------------- */
+const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(pw, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => e ? rej(e) : res(k.toString('hex'))));
+const legacyHash = (pw, salt) => crypto.createHash('sha256').update(salt + '::' + pw).digest('hex');
+const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+async function setPassword(userId, pw) { const salt = crypto.randomBytes(16).toString('hex'); Q.secSet.run(userId, 'scrypt', salt, await scrypt(pw, salt)); }
+async function verifyPassword(userId, pw) {
+  const s = Q.secGet.get(userId);
+  if (!s) { await scrypt(pw, 'dummy-salt-for-timing'); return false; }
+  if (s.kind === 'scrypt') return safeEq(await scrypt(pw, s.salt), s.hash);
+  // legacy hashes from on-device data: accept once, then upgrade to scrypt
+  if (safeEq(legacyHash(pw, s.salt), s.hash)) { await setPassword(userId, pw); return true; }
+  return false;
+}
+const tokenHash = tk => crypto.createHash('sha256').update(tk).digest('hex');
+function newSession(userId, ip) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const now = Date.now();
+  Q.sesNew.run(tokenHash(token), userId, now, now + SESSION_HOURS * 3600e3, ip);
+  return token;
+}
+setInterval(() => Q.sesPurge.run(Date.now()), 3600e3).unref();
+
+/* login throttling: 8 failures per username+ip in 15 minutes */
+const fails = new Map();
+const throttleKey = (ip, u) => ip + '|' + u;
+function throttled(ip, u) { const f = fails.get(throttleKey(ip, u)); return f && f.n >= 8 && Date.now() - f.t < 15 * 60e3; }
+function failed(ip, u) { const k = throttleKey(ip, u), f = fails.get(k); fails.set(k, f && Date.now() - f.t < 15 * 60e3 ? { n: f.n + 1, t: f.t } : { n: 1, t: Date.now() }); }
+setInterval(() => { const now = Date.now(); for (const [k, f] of fails) if (now - f.t > 15 * 60e3) fails.delete(k); }, 600e3).unref();
+
+/* ---------------- Setup code ---------------- */
+const activeAdmins = () => [...mem.users.values()].filter(u => u.role === 'admin' && u.status !== 'suspended');
+const hasAdmin = () => activeAdmins().length > 0;
+let SETUP_CODE = process.env.SETUP_CODE || '';
+function ensureSetupCode() {
+  if (hasAdmin() || process.env.SETUP_CODE) return;
+  const file = path.join(DATA_DIR, 'setup-code.txt');
+  SETUP_CODE = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : crypto.randomBytes(5).toString('hex').toUpperCase();
+  fs.writeFileSync(file, SETUP_CODE + '\n', { mode: 0o600 });
+  console.log(`\n  ┌──────────────────────────────────────────┐\n  │  First-time setup code: ${SETUP_CODE.padEnd(17)}│\n  │  (also saved in ${'data/setup-code.txt'.padEnd(25)}│\n  └──────────────────────────────────────────┘\n`);
+}
+
+/* ---------------- Helpers ---------------- */
+class HttpError extends Error { constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; } }
+const E = (status, code, extra) => new HttpError(status, code, extra);
+const nowISO = () => new Date().toISOString();
+const round2 = n => Math.round((+n + Number.EPSILON) * 100) / 100;
+const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const normRef = r => String(r || '').toUpperCase().replace(/[\s\-_./]/g, '');
+const str = (v, max = 500) => String(v ?? '').slice(0, max);
+const uid = () => crypto.randomUUID();
+const sanitizeUser = u => { if (!u) return u; const { password, salt, ...rest } = u; return rest; };
+const permsOf = u => Object.assign({}, DEFAULT_PERMS, u.perms);
+const can = (u, p) => u.role === 'admin' || !!permsOf(u)[p];
+const codeTaken = (code, exceptId) => [...mem.coupons.values()].some(c => c.code === code && c.id !== exceptId);
+/* A transaction number is a duplicate only at the same bank: banks number their transfers independently */
+const refTaken = (ref, bank, exceptId) => { ref = normRef(ref); return !!ref && [...mem.orders.values()].some(o => o.id !== exceptId && o.status !== 'rejected' && normRef(o.transferRef) === ref && ReceiptCore.sameBank(o.payBank, bank)); };
+const audit = (user, action, store, id, ip, detail) => Q.audit.run(nowISO(), user ? user.id : null, action, store || null, id || null, ip || null, detail ? JSON.stringify(detail).slice(0, 2000) : null);
+
+function couponState(c) {
+  if (!c || !c.active) return 'inactive';
+  const m = mem.users.get(c.marketerId);
+  if (m && m.status !== 'active') return 'ownerSuspended';
+  if (c.expiresAt && +new Date(c.expiresAt) < Date.now()) return 'expired';
+  if (c.maxUses && [...mem.orders.values()].filter(o => o.couponId === c.id && o.status !== 'refunded' && o.status !== 'rejected').length >= c.maxUses) return 'exhausted';
+  return 'active';
+}
+function priceFromPaid(paid, coupon) {
+  paid = round2(+paid || 0);
+  const sub = coupon.discountType === 'percent' ? (coupon.discountValue < 100 ? paid / (1 - coupon.discountValue / 100) : paid) : paid + (+coupon.discountValue || 0);
+  const subtotal = round2(sub);
+  const m = mem.users.get(coupon.marketerId);
+  const rate = coupon.commissionRate !== '' && coupon.commissionRate != null ? +coupon.commissionRate : (m ? +m.commissionRate || 0 : 0);
+  return { subtotal, total: paid, discount: round2(subtotal - paid), rate, commission: round2(paid * rate / 100) };
+}
+
+/* ---------------- Data scope (who sees what) ---------------- */
+function scopeFor(user) {
+  if (user.role === 'admin') return { see: () => true, clean: (s, r) => s === 'users' ? sanitizeUser(r) : r };
+  const me = user.id, full = can(user, 'viewCustomers');
+  const myOrders = [...mem.orders.values()].filter(o => o.marketerId === me);
+  const mine = new Set(myOrders.map(o => o.customerId));
+  const entered = new Set(myOrders.filter(o => o.createdBy === me).map(o => o.customerId));
+  const see = (s, r) => s === 'users' ? r.id === me
+    : s === 'coupons' || s === 'orders' || s === 'payouts' ? r.marketerId === me
+    : s === 'customers' ? mine.has(r.id) || r.marketerId === me
+    : false;
+  const clean = (s, r) => {
+    if (s === 'users') return sanitizeUser(r);
+    if (s === 'customers' && !full && !entered.has(r.id)) return { id: r.id, name: String(r.name || '').split(/\s+/)[0], marketerId: r.marketerId, createdAt: r.createdAt, updatedAt: r.updatedAt };
+    if (s === 'orders' && r.createdBy !== me) { const { note, buyerAddress, ...o } = r; return o; }
+    return r;
+  };
+  return { see, clean };
+}
+const publicMeta = () => ({ company: meta.company, currency: meta.currency, allowSignup: !!meta.allowSignup, demo: !!meta.demo });
+function metaFor(user) {
+  if (user.role === 'admin') return meta;
+  const { nextOrderNo, ...m } = meta; return m;
+}
+/* anonymised daily totals so marketers can see their rank without seeing others */
+function peersFor(user) {
+  const act = new Set([...mem.users.values()].filter(u => u.role === 'marketer' && u.status === 'active').map(u => u.id));
+  const alias = new Map([...act].map((id, i) => [id, id === user.id ? 'me' : 'p' + i]));
+  const agg = new Map();
+  for (const o of mem.orders.values()) {
+    if (o.status !== 'completed' || !act.has(o.marketerId)) continue;
+    const k = alias.get(o.marketerId) + '|' + String(o.createdAt).slice(0, 10);
+    agg.set(k, (agg.get(k) || 0) + (+o.total || 0));
+  }
+  return { ids: [...alias.values()], days: [...agg].map(([k, n]) => { const [p, d] = k.split('|'); return [p, d, round2(n)]; }) };
+}
+function snapshot(user, since) {
+  const { see, clean } = scopeFor(user);
+  const data = {}, deleted = {};
+  STORES.forEach(s => { data[s] = []; deleted[s] = []; });
+  if (!since) {
+    for (const s of STORES) for (const r of mem[s].values()) if (see(s, r)) data[s].push(clean(s, r));
+  } else {
+    for (const row of Q.since.all(since)) {
+      if (!mem[row.store]) continue;
+      const r = row.deleted ? null : JSON.parse(row.data);
+      if (r && see(row.store, r)) data[row.store].push(clean(row.store, r));
+      else deleted[row.store].push(row.id); // removed, or moved out of this user's scope
+    }
+  }
+  return { rev, full: !since, data, deleted, meta: metaFor(user), me: sanitizeUser(mem.users.get(user.id)) };
+}
+
+/* ---------------- Record policy ---------------- */
+const MARKETER_PROFILE_FIELDS = ['name', 'phone', 'email', 'whatsapp', 'age', 'gender', 'nationalId', 'nationality', 'city', 'address', 'platform', 'followers', 'handle', 'bankName', 'accountName', 'accountNumber', 'iban'];
+
+async function adminPut(user, store, id, body) {
+  const prev = mem[store].get(id);
+  const rec = { ...body, id, updatedAt: nowISO(), createdAt: (prev && prev.createdAt) || body.createdAt || nowISO() };
+  if (store === 'users') {
+    rec.username = String(rec.username || '').trim().toLowerCase();
+    if (!USER_RE.test(rec.username)) throw E(400, 'usernameInvalid');
+    if ([...mem.users.values()].some(u => u.username === rec.username && u.id !== id)) throw E(409, 'usernameTaken');
+    if (!['admin', 'marketer'].includes(rec.role)) throw E(400, 'invalid');
+    rec.status = ['active', 'suspended'].includes(rec.status) ? rec.status : 'active';
+    if (rec.role === 'marketer') rec.perms = Object.fromEntries(PERMS.map(p => [p, !!Object.assign({}, DEFAULT_PERMS, rec.perms)[p]]));
+    if (id === user.id && (rec.role !== 'admin' || rec.status !== 'active')) throw E(400, 'cannotDemoteSelf');
+    const legacy = rec.password && rec.salt ? { salt: String(rec.salt), hash: String(rec.password) } : null;
+    const plain = typeof body.newPassword === 'string' ? body.newPassword : null;
+    delete rec.password; delete rec.salt; delete rec.newPassword;
+    if (!prev && !legacy && !plain) throw E(400, 'passwordRequired');
+    if (plain && plain.length < MIN_PW) throw E(400, 'passwordShort');
+    const r = inTx(() => {
+      writeRec('users', rec);
+      if (!activeAdmins().length) throw E(400, 'lastAdmin');
+      if (legacy) Q.secSet.run(id, 'legacy', legacy.salt, legacy.hash);
+      if (rec.status === 'suspended' || (prev && legacy)) Q.sesDelUser.run(id);
+      return rec;
+    });
+    if (plain) { await setPassword(id, plain); if (prev) Q.sesDelUser.run(id); }
+    return sanitizeUser(r);
+  }
+  if (store === 'coupons') {
+    rec.code = normCode(rec.code);
+    if (!CODE_RE.test(rec.code)) throw E(400, 'codeRule');
+    if (codeTaken(rec.code, id)) throw E(409, 'codeTaken');
+  }
+  if (store === 'orders') {
+    if (!ORDER_STATUS.includes(rec.status)) throw E(400, 'invalid');
+    rec.transferRef = normRef(rec.transferRef);
+    if (rec.transferRef && rec.status !== 'rejected' && refTaken(rec.transferRef, rec.payBank, id)) throw E(409, 'c_refDup');
+    return inTx(() => {
+      if (prev) rec.number = prev.number;
+      else { rec.number = meta.nextOrderNo++; saveMeta(); }
+      return writeRec('orders', rec);
+    });
+  }
+  return inTx(() => writeRec(store, rec));
+}
+
+function marketerPut(user, store, id, body) {
+  const prev = mem[store].get(id);
+  if (store === 'users') {
+    if (id !== user.id) throw E(403, 'noPermission');
+    const rec = { ...prev, updatedAt: nowISO() };
+    for (const k of MARKETER_PROFILE_FIELDS) if (k in body) rec[k] = k === 'age' || k === 'followers' ? (+body[k] || '') : str(body[k], 300);
+    if (!String(rec.name || '').trim()) throw E(400, 'invalid');
+    return inTx(() => sanitizeUser(writeRec('users', rec)));
+  }
+  if (store === 'coupons') {
+    const code = normCode(body.code);
+    if (!CODE_RE.test(code)) throw E(400, 'codeRule');
+    if (codeTaken(code, id)) throw E(409, 'codeTaken');
+    if (prev) {
+      if (prev.marketerId !== user.id || !can(user, 'editCode')) throw E(403, 'noPermission');
+      return inTx(() => writeRec('coupons', { ...prev, code, updatedAt: nowISO() }));
+    }
+    if (!can(user, 'createCodes')) throw E(403, 'noPermission');
+    return inTx(() => writeRec('coupons', { id, code, marketerId: user.id, discountType: 'percent', discountValue: +meta.defaultDiscount || 0, commissionRate: '', maxUses: 0, minOrder: 0, expiresAt: '', campaignId: '', active: true, createdAt: nowISO(), updatedAt: nowISO() }));
+  }
+  throw E(403, 'noPermission');
+}
+
+function removeRecord(user, store, id) {
+  const prev = mem[store].get(id);
+  if (!prev) return;
+  if (user.role !== 'admin') {
+    if (!(store === 'orders' && prev.marketerId === user.id && prev.createdBy === user.id && prev.status === 'pending')) throw E(403, 'noPermission');
+    return inTx(() => { delRec(store, id); Q.rcDelOrder.run(id); });
+  }
+  if (store === 'users' && id === user.id) throw E(400, 'cannotDeleteSelf');
+  inTx(() => {
+    delRec(store, id);
+    if (store === 'orders') Q.rcDelOrder.run(id);
+    if (store === 'users') { if (!activeAdmins().length) throw E(400, 'lastAdmin'); Q.secDel.run(id); Q.sesDelUser.run(id); }
+  });
+}
+
+/* ---------------- Sale conditions (server-side, authoritative) ---------------- */
+function checkSale(user, d) {
+  const R = Object.assign({ minAmount: 0, maxAmount: 0, maxDays: 7, dailyLimit: 0, requireReceipt: true }, meta.saleRules);
+  const fail = [];
+  if (user.status !== 'active' || !can(user, 'recordSales')) fail.push('c_account');
+  const coupon = [...mem.coupons.values()].find(c => c.code === normCode(d.code) && c.marketerId === user.id);
+  if (!coupon || couponState(coupon) !== 'active') fail.push('c_code');
+  if (!/^\S{2,}(\s+\S{2,})+$/.test(String(d.buyerName || '').trim())) fail.push('c_buyer');
+  if (String(d.buyerAddress || '').trim().length < 8) fail.push('c_address');
+  if (String(d.product || '').trim().length < 2) fail.push('c_product');
+  const amt = round2(+d.amount || 0);
+  const calc = coupon ? priceFromPaid(amt, coupon) : null;
+  if (!(amt > 0) || (R.minAmount && amt < R.minAmount) || (R.maxAmount && amt > R.maxAmount) || (coupon && coupon.minOrder && calc.subtotal < coupon.minOrder)) fail.push('c_amount');
+  if (!PAY_BANKS.includes(d.payBank)) fail.push('c_bank');
+  const ref = normRef(d.transferRef);
+  if (!/^[A-Z0-9]{6,24}$/.test(ref) || refTaken(ref, d.payBank)) fail.push('c_ref');
+  const at = +new Date(d.transferAt);
+  if (!isFinite(at) || at > Date.now() + 5 * 60e3 || Date.now() - at > R.maxDays * 864e5) fail.push('c_date');
+  if (R.dailyLimit) {
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const n = [...mem.orders.values()].filter(o => o.createdBy === user.id && +new Date(o.submittedAt || o.createdAt) >= +start).length;
+    if (n >= R.dailyLimit) fail.push('c_daily');
+  }
+  return { fail, coupon, calc, ref, at, R };
+}
+
+/* ---------------- Payment receipts: storage + reading by Claude ---------------- */
+let anthropic = null;
+function claude() {
+  if (!anthropic) { const Anthropic = require('@anthropic-ai/sdk'); anthropic = new Anthropic({ maxRetries: 2, timeout: 120e3 }); }
+  return anthropic;
+}
+/* Reads the receipt image with Claude and returns the normalised fields */
+async function readReceipt(mime, buf) {
+  const msg = await claude().beta.messages.create({
+    model: RECEIPT_MODEL,
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'high' },
+    system: ReceiptCore.SYSTEM,
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: mime, data: buf.toString('base64') } },
+      { type: 'text', text: ReceiptCore.INSTRUCTION }
+    ] }]
+  });
+  if (msg.stop_reason === 'refusal') throw Object.assign(new Error('refusal'), { kind: 'refusal' });
+  const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+  return ReceiptCore.parse(text);
+}
+function aiErrorKind(e) {
+  if (e && e.kind) return e.kind;
+  try {
+    const A = require('@anthropic-ai/sdk');
+    if (e instanceof A.AuthenticationError) return 'auth';
+    if (e instanceof A.PermissionDeniedError) return 'permission';
+    if (e instanceof A.RateLimitError) return 'rate';
+    if (e instanceof A.APIConnectionError) return 'network';
+    if (e instanceof A.APIError) return 'api';
+  } catch { /* SDK missing */ }
+  return e && e.message === 'receiptUnreadable' ? 'unreadable' : 'unknown';
+}
+function sniffImage(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length > 8 && buf.readUInt32BE(0) === 0x89504e47) return 'image/png';
+  if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+const receiptOpts = () => ({ accounts: meta.receiptAccounts, refTaken: (ref, bank) => refTaken(ref, bank) });
+setInterval(() => Q.rcPurge.run(Date.now() - 24 * 3600e3), 3600e3).unref();
+
+/* ---------------- Bulk apply (demo data, restore, wipe) ---------------- */
+async function applyBulk(user, body) {
+  const clear = (body.clear || []).filter(s => STORES.includes(s));
+  const keep = new Set(body.keep || []);
+  const put = body.put || {};
+  const secrets = Array.isArray(body.secrets) ? body.secrets : [];
+  const plain = [];
+  inTx(() => {
+    for (const s of clear) for (const id of [...mem[s].keys()]) if (!keep.has(id)) { delRec(s, id); if (s === 'users') { Q.secDel.run(id); Q.sesDelUser.run(id); } if (s === 'orders') Q.rcDelOrder.run(id); }
+    for (const s of STORES) {
+      if (!Array.isArray(put[s])) continue;
+      for (const r0 of put[s]) {
+        if (!r0 || !r0.id) continue;
+        const r = { ...r0 };
+        if (s === 'users') {
+          r.username = String(r.username || '').toLowerCase();
+          if (!USER_RE.test(r.username)) throw E(400, 'usernameInvalid');
+          if ([...mem.users.values()].some(u => u.username === r.username && u.id !== r.id)) throw E(409, 'usernameTaken');
+          if (r.password && r.salt) Q.secSet.run(r.id, 'legacy', String(r.salt), String(r.password));
+          if (typeof r.newPassword === 'string') plain.push([r.id, r.newPassword]);
+          delete r.password; delete r.salt; delete r.newPassword;
+        }
+        if (s === 'orders' && typeof r.receiptImage === 'string') { // on-device receipt images move into the receipts table
+          const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(r.receiptImage);
+          if (m) { const buf = Buffer.from(m[2], 'base64'), rid = r.receiptId || uid(); Q.rcNew.run(rid, r.createdBy || user.id, m[1], buf, r.receiptHash || crypto.createHash('sha256').update(buf).digest('hex'), Date.now()); Q.rcLink.run(r.id, rid); if (r.receiptData) Q.rcSetEx.run(JSON.stringify(r.receiptData), null, rid); r.receiptId = rid; }
+          delete r.receiptImage;
+        }
+        if (s === 'coupons') { r.code = normCode(r.code); if (!CODE_RE.test(r.code) || codeTaken(r.code, r.id)) throw E(409, 'codeTaken', { code: r.code }); }
+        writeRec(s, r);
+      }
+    }
+    for (const sc of secrets) if (sc && sc.user_id && mem.users.has(sc.user_id) && ['scrypt', 'legacy'].includes(sc.kind)) Q.secSet.run(sc.user_id, sc.kind, String(sc.salt), String(sc.hash));
+    if (body.meta && typeof body.meta === 'object') { const { rev: _r, ...m } = body.meta; meta = Object.assign(defaultMeta(), meta, m, { id: 'settings' }); }
+    const maxNo = Math.max(0, ...[...mem.orders.values()].map(o => +o.number || 0));
+    if (meta.nextOrderNo <= maxNo) meta.nextOrderNo = maxNo + 1;
+    saveMeta();
+    if (!activeAdmins().length) throw E(400, 'lastAdmin');
+    const missing = activeAdmins().filter(a => !Q.secGet.get(a.id) && !plain.some(p => p[0] === a.id));
+    if (missing.length === activeAdmins().length) throw E(400, 'passwordRequired');
+  });
+  for (const [id, pw] of plain) await setPassword(id, pw);
+  audit(user, 'apply', null, null, null, { clear, put: Object.fromEntries(Object.entries(put).map(([k, v]) => [k, (v || []).length])) });
+}
+
+/* ---------------- HTTP ---------------- */
+function clientIp(req) { return (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || ''; }
+function cors(req, res) {
+  const o = req.headers.origin;
+  if (!o) return;
+  if (ORIGINS.includes('*')) res.setHeader('Access-Control-Allow-Origin', '*');
+  else if (ORIGINS.includes(o)) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); }
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Max-Age', '600');
+}
+function send(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(body);
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > limit) { reject(E(413, 'tooLarge')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { if (!size) return resolve({}); try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(E(400, 'badJson')); } });
+    req.on('error', reject);
+  });
+}
+function authUser(req) {
+  const m = /^Bearer\s+(\S+)$/.exec(req.headers.authorization || '');
+  if (!m) throw E(401, 'sessionExpired');
+  const th = tokenHash(m[1]);
+  const s = Q.sesGet.get(th);
+  if (!s || s.expires < Date.now()) { if (s) Q.sesDel.run(th); throw E(401, 'sessionExpired'); }
+  const u = mem.users.get(s.user_id);
+  if (!u || u.status !== 'active') { Q.sesDel.run(th); throw E(401, u ? 'accountSuspended' : 'sessionExpired'); }
+  if (s.expires - Date.now() < SESSION_HOURS * 1800e3) Q.sesTouch.run(Date.now() + SESSION_HOURS * 3600e3, th);
+  return { user: u, token: th };
+}
+const adminOnly = u => { if (u.role !== 'admin') throw E(403, 'noPermission'); };
+
+const routes = [];
+const route = (method, pattern, handler, opts = {}) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, opts });
+
+route('GET', '/api/status', () => ({ app: 'marketing-pro', version: VERSION, hasAdmin: hasAdmin(), receiptAI: RECEIPT_AI, ...publicMeta() }), { public: true });
+
+route('POST', '/api/setup', async ({ body, ip }) => {
+  if (hasAdmin()) throw E(409, 'alreadySetup');
+  if (!SETUP_CODE || !safeEq(String(body.setupCode || '').trim().toUpperCase(), SETUP_CODE.toUpperCase())) throw E(403, 'badSetupCode');
+  const sys = { id: 'setup', role: 'admin' };
+  if (body.data && body.data.data) {
+    const d = body.data.data;
+    await applyBulk(sys, { clear: STORES, put: d, secrets: body.data.secrets, meta: Array.isArray(d.meta) ? d.meta.find(m => m.id === 'settings') || d.meta[0] : d.meta });
+    audit(null, 'setup-import', null, null, ip);
+    fs.rmSync(path.join(DATA_DIR, 'setup-code.txt'), { force: true });
+    return { ok: true, imported: true };
+  }
+  const a = body.admin || {};
+  const username = String(a.username || '').trim().toLowerCase();
+  if (!USER_RE.test(username)) throw E(400, 'usernameInvalid');
+  if (String(a.password || '').length < MIN_PW) throw E(400, 'passwordShort');
+  if (!String(a.name || '').trim()) throw E(400, 'invalid');
+  const admin = { id: uid(), role: 'admin', name: str(a.name, 120).trim(), username, status: 'active', createdAt: nowISO(), updatedAt: nowISO() };
+  inTx(() => {
+    writeRec('users', admin);
+    meta.company = str(body.company, 120).trim(); meta.currency = str(body.currency || 'USD', 8); saveMeta();
+  });
+  await setPassword(admin.id, String(a.password));
+  fs.rmSync(path.join(DATA_DIR, 'setup-code.txt'), { force: true });
+  audit(admin, 'setup', null, null, ip);
+  return { token: newSession(admin.id, ip), user: sanitizeUser(admin) };
+}, { public: true, limit: 40e6 });
+
+route('POST', '/api/login', async ({ body, ip }) => {
+  const username = String(body.username || '').trim().toLowerCase();
+  if (throttled(ip, username)) throw E(429, 'tooManyAttempts');
+  const u = [...mem.users.values()].find(x => x.username === username);
+  const ok = await verifyPassword(u ? u.id : '-', String(body.password || ''));
+  if (!u || !ok) { failed(ip, username); audit(null, 'login-failed', 'users', u && u.id, ip, { username }); throw E(401, 'badLogin'); }
+  if (u.status !== 'active') throw E(403, 'accountSuspended');
+  fails.delete(throttleKey(ip, username));
+  audit(u, 'login', null, null, ip);
+  return { token: newSession(u.id, ip), user: sanitizeUser(u) };
+}, { public: true });
+
+route('POST', '/api/logout', ({ auth }) => { Q.sesDel.run(auth.token); return { ok: true }; });
+
+route('POST', '/api/register', async ({ body, ip }) => {
+  if (!meta.allowSignup) throw E(403, 'signupClosed');
+  if (throttled(ip, '#register')) throw E(429, 'tooManyAttempts');
+  failed(ip, '#register');
+  const username = String(body.username || '').trim().toLowerCase();
+  if (!USER_RE.test(username)) throw E(400, 'usernameInvalid');
+  if ([...mem.users.values()].some(u => u.username === username)) throw E(409, 'usernameTaken');
+  if (String(body.password || '').length < MIN_PW) throw E(400, 'passwordShort');
+  const code = normCode(body.code);
+  if (!CODE_RE.test(code)) throw E(400, 'codeRule');
+  if (codeTaken(code)) throw E(409, 'codeTaken');
+  const t = nowISO();
+  const u = {
+    id: uid(), role: 'marketer', name: str(body.name, 120).trim() || username, username, status: 'active', type: 'influencer',
+    email: str(body.email, 120), phone: str(body.phone, 40), platform: str(body.platform || 'instagram', 20), handle: '', followers: +body.followers || 0,
+    commissionRate: +meta.defaultCommission || 0, age: +body.age || '', gender: ['m', 'f'].includes(body.gender) ? body.gender : '',
+    perms: { ...DEFAULT_PERMS }, createdAt: t, updatedAt: t
+  };
+  inTx(() => {
+    writeRec('users', u);
+    writeRec('coupons', { id: uid(), code, marketerId: u.id, discountType: 'percent', discountValue: +meta.defaultDiscount || 0, commissionRate: '', maxUses: 0, minOrder: 0, expiresAt: '', campaignId: '', active: true, createdAt: t, updatedAt: t });
+  });
+  await setPassword(u.id, String(body.password));
+  audit(u, 'register', 'users', u.id, ip);
+  return { token: newSession(u.id, ip), user: sanitizeUser(u) };
+}, { public: true });
+
+route('GET', '/api/sync', ({ auth, url }) => {
+  const out = snapshot(auth.user, +url.searchParams.get('since') || 0);
+  if (auth.user.role !== 'admin' && (out.full || url.searchParams.get('peers'))) out.peers = peersFor(auth.user);
+  return out;
+});
+
+route('PUT', '/api/data/:store/:id', async ({ auth, body, params, ip }) => {
+  if (!STORES.includes(params.store)) throw E(404, 'notFound');
+  const id = decodeURIComponent(params.id);
+  if (!id || id.length > 100) throw E(400, 'invalid');
+  const r = auth.user.role === 'admin' ? await adminPut(auth.user, params.store, id, body) : marketerPut(auth.user, params.store, id, body);
+  audit(auth.user, 'put', params.store, id, ip);
+  return { record: r, rev };
+});
+
+route('DELETE', '/api/data/:store/:id', ({ auth, params, ip }) => {
+  if (!STORES.includes(params.store)) throw E(404, 'notFound');
+  removeRecord(auth.user, params.store, decodeURIComponent(params.id));
+  audit(auth.user, 'delete', params.store, params.id, ip);
+  return { ok: true, rev };
+});
+
+route('PUT', '/api/meta', ({ auth, body, ip }) => {
+  adminOnly(auth.user);
+  const { nextOrderNo, rev: _r, id, ...m } = body;
+  if (m.saleRules) m.saleRules = { minAmount: Math.max(0, +m.saleRules.minAmount || 0), maxAmount: Math.max(0, +m.saleRules.maxAmount || 0), maxDays: Math.min(90, Math.max(1, +m.saleRules.maxDays || 7)), dailyLimit: Math.max(0, +m.saleRules.dailyLimit || 0), requireReceipt: m.saleRules.requireReceipt !== false };
+  if ('receiptAccounts' in m) m.receiptAccounts = str(m.receiptAccounts, 500);
+  inTx(() => { meta = Object.assign(meta, m, { id: 'settings' }); saveMeta(); });
+  audit(auth.user, 'meta', null, null, ip);
+  return { meta, rev };
+});
+
+/* Upload a payment receipt: stored, checked for reuse, then read by Claude */
+route('POST', '/api/receipts', async ({ auth, body, ip }) => {
+  const u = auth.user;
+  if (u.role !== 'admin' && !can(u, 'recordSales')) throw E(403, 'noPermission');
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image || ''));
+  if (!m) throw E(400, 'receiptBadImage');
+  const buf = Buffer.from(m[2], 'base64');
+  const mime = sniffImage(buf);
+  if (!mime || buf.length < 1000) throw E(400, 'receiptBadImage');
+  if (buf.length > RECEIPT_MAX_BYTES) throw E(413, 'tooLarge');
+  const sha = crypto.createHash('sha256').update(buf).digest('hex');
+  // the same image file can back only one order
+  const same = Q.rcBySha.all(sha);
+  const used = same.find(x => x.order_id && mem.orders.has(x.order_id));
+  if (used) { audit(u, 'receiptDup', 'receipts', used.id, ip); throw E(409, 'receiptDup', { order: mem.orders.get(used.order_id).number }); }
+  const mine = same.find(x => !x.order_id && x.user_id === u.id && x.extracted);
+  if (mine) return { receiptId: mine.id, extracted: JSON.parse(mine.extracted), ai: true, sha256: sha };
+  if (Q.rcCountUser.get(u.id, Date.now() - 3600e3).n >= RECEIPTS_PER_HOUR) throw E(429, 'tooManyAttempts');
+  const id = uid();
+  Q.rcNew.run(id, u.id, mime, buf, sha, Date.now());
+  let extracted = null, aiError = RECEIPT_AI ? null : 'notConfigured';
+  if (RECEIPT_AI) {
+    try { extracted = await readReceipt(mime, buf); }
+    catch (e) { aiError = aiErrorKind(e); console.error(nowISO(), 'receipt read failed:', aiError, e && e.message); }
+    Q.rcSetEx.run(extracted ? JSON.stringify(extracted) : null, aiError, id);
+  }
+  audit(u, 'receipt', 'receipts', id, ip, { ai: !!extracted, aiError, ref: extracted && extracted.transaction_ref });
+  return { receiptId: id, extracted, ai: !!extracted, aiError, sha256: sha };
+}, { limit: 12e6 });
+
+route('GET', '/api/receipts/:id/image', ({ auth, params }) => {
+  const r = Q.rcImg.get(decodeURIComponent(params.id));
+  if (!r) throw E(404, 'notFound');
+  const o = r.order_id && mem.orders.get(r.order_id);
+  if (auth.user.role !== 'admin' && r.user_id !== auth.user.id && !(o && o.marketerId === auth.user.id)) throw E(403, 'noPermission');
+  return { raw: Buffer.from(r.data), type: r.mime };
+});
+
+/* Admin: read an order's receipt again (e.g. after adding the API key) and store the result on the order */
+route('POST', '/api/receipts/:id/read', async ({ auth, params, ip }) => {
+  adminOnly(auth.user);
+  if (!RECEIPT_AI) throw E(400, 'receiptAiOff');
+  const r = Q.rcImg.get(decodeURIComponent(params.id));
+  if (!r) throw E(404, 'notFound');
+  let extracted;
+  try { extracted = await readReceipt(r.mime, Buffer.from(r.data)); }
+  catch (e) { const k = aiErrorKind(e); Q.rcSetEx.run(null, k, params.id); throw E(502, 'receiptAiFailed', { kind: k }); }
+  Q.rcSetEx.run(JSON.stringify(extracted), null, params.id);
+  const o = r.order_id && mem.orders.get(r.order_id);
+  let order = null;
+  if (o) {
+    const cmp = ReceiptCore.compare(extracted, { transferRef: o.transferRef, payBank: o.payBank, amount: o.total, transferAt: o.transferAt || o.createdAt }, { accounts: meta.receiptAccounts, refTaken: (ref, bank) => refTaken(ref, bank, o.id) });
+    order = inTx(() => writeRec('orders', { ...o, receiptData: extracted, receiptCheck: cmp.status, receiptChecks: cmp.checks, receiptAiError: '', updatedAt: nowISO() }));
+  }
+  audit(auth.user, 'receiptRead', 'receipts', params.id, ip);
+  return { extracted, order, rev };
+});
+
+route('POST', '/api/sales', ({ auth, body, ip }) => {
+  const u = auth.user;
+  if (u.role === 'admin') throw E(400, 'invalid');
+  const r = checkSale(u, body);
+  // payment receipt: must be this marketer's own, unused upload; its reading is compared here again
+  let rc = null, cmp = null;
+  if (body.receiptId) {
+    rc = Q.rcGet.get(String(body.receiptId));
+    if (!rc || rc.user_id !== u.id || (rc.order_id && mem.orders.has(rc.order_id))) r.fail.push('c_receipt');
+    else if (Q.rcBySha.all(rc.sha256).some(x => x.id !== rc.id && x.order_id && mem.orders.has(x.order_id))) r.fail.push('c_receipt');
+    else if (rc.extracted) {
+      cmp = ReceiptCore.compare(JSON.parse(rc.extracted), { ...body, transferAt: r.at }, receiptOpts());
+      if (cmp.status === 'invalid') r.fail.push('c_receipt');
+      else if (cmp.status === 'mismatch' && !body.manualReview) r.fail.push('c_receiptMatch');
+    }
+  } else if (r.R.requireReceipt) r.fail.push('c_receipt');
+  if (r.fail.length) throw E(422, 'conditionsNotMet', { failed: r.fail, receiptChecks: cmp ? cmp.checks : undefined });
+  const t = nowISO(), at = new Date(r.at).toISOString();
+  const name = String(body.buyerName).trim().replace(/\s+/g, ' ').slice(0, 120);
+  const address = str(body.buyerAddress, 300).trim();
+  const customer = { id: uid(), name, phone: str(body.buyerPhone, 40), email: '', city: '', address, marketerId: u.id, createdAt: at, updatedAt: t };
+  const order = {
+    id: uid(), customerId: customer.id, couponId: r.coupon.id, marketerId: u.id, subtotal: r.calc.subtotal, discount: r.calc.discount, total: r.calc.total,
+    commission: r.calc.commission, commissionRate: r.calc.rate, status: 'pending', createdAt: at, submittedAt: t, updatedAt: t, channel: 'online',
+    items: str(body.product, 200).trim(), note: '', createdBy: u.id, source: 'marketer', buyerName: name, buyerAddress: address,
+    payBank: body.payBank, transferRef: r.ref, transferAt: at
+  };
+  if (rc) Object.assign(order, {
+    receiptId: rc.id, receiptHash: rc.sha256,
+    receiptCheck: cmp ? cmp.status : 'unverified', receiptChecks: cmp ? cmp.checks : [],
+    receiptData: rc.extracted ? JSON.parse(rc.extracted) : null, receiptAiError: rc.ai_error || ''
+  });
+  inTx(() => { order.number = meta.nextOrderNo++; saveMeta(); writeRec('customers', customer); writeRec('orders', order); if (rc) Q.rcLink.run(order.id, rc.id); });
+  audit(u, 'sale', 'orders', order.id, ip, { ref: r.ref, amount: order.total, receipt: order.receiptCheck || 'none' });
+  return { order, customer, rev };
+});
+
+route('POST', '/api/me/password', async ({ auth, body, ip }) => {
+  if (!await verifyPassword(auth.user.id, String(body.current || ''))) throw E(400, 'wrongPassword');
+  if (String(body.next || '').length < MIN_PW) throw E(400, 'passwordShort');
+  await setPassword(auth.user.id, String(body.next));
+  Q.sesDelUserExcept.run(auth.user.id, auth.token);
+  audit(auth.user, 'password', 'users', auth.user.id, ip);
+  return { ok: true };
+});
+
+route('POST', '/api/apply', async ({ auth, body }) => { adminOnly(auth.user); await applyBulk(auth.user, body); return { ok: true, rev }; }, { limit: 40e6 });
+
+route('GET', '/api/backup', ({ auth, ip }) => {
+  adminOnly(auth.user);
+  audit(auth.user, 'backup', null, null, ip);
+  const data = Object.fromEntries(STORES.map(s => [s, [...mem[s].values()]]));
+  data.meta = [meta];
+  return { app: 'marketing-pro', version: 1, server: VERSION, exportedAt: nowISO(), data, secrets: Q.secAll.all().map(r => ({ ...r })) };
+});
+
+route('GET', '/api/audit', ({ auth, url }) => {
+  adminOnly(auth.user);
+  const limit = Math.min(500, +url.searchParams.get('limit') || 100);
+  return { items: db.prepare('SELECT ts, user_id, action, store, rec_id, ip, detail FROM audit ORDER BY id DESC LIMIT ?').all(limit).map(r => ({ ...r })) };
+});
+
+/* ---------------- Static web app ---------------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.anthropic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+function serveStatic(req, res, pathname) {
+  let p = decodeURIComponent(pathname);
+  if (p === '/' || p === '') p = '/index.html';
+  const file = path.resolve(PUBLIC_DIR, '.' + p);
+  if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+  const ext = path.extname(file);
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': CSP
+  });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const ip = clientIp(req);
+  try {
+    if (!url.pathname.startsWith('/api/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw E(405, 'methodNotAllowed');
+      return serveStatic(req, res, url.pathname);
+    }
+    cors(req, res);
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    const r = routes.find(x => x.method === req.method && x.re.test(url.pathname));
+    if (!r) throw E(404, 'notFound');
+    const params = url.pathname.match(r.re).groups || {};
+    const auth = r.opts.public ? null : authUser(req);
+    const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, r.opts.limit || 2e6) : {};
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) throw E(400, 'badJson');
+    const out = await r.handler({ req, url, params, body, auth, ip });
+    if (out && out.raw) {
+      res.writeHead(200, { 'Content-Type': out.type, 'Content-Length': out.raw.length, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });
+      return res.end(out.raw);
+    }
+    send(res, 200, out);
+  } catch (e) {
+    if (e instanceof HttpError) return send(res, e.status, { error: e.code, ...(e.extra || {}) });
+    console.error(new Date().toISOString(), req.method, url.pathname, e);
+    send(res, 500, { error: 'serverError' });
+  }
+});
+
+ensureSetupCode();
+server.listen(PORT, HOST, () => console.log(`Marketing Pro server ${VERSION} on http://${HOST}:${PORT}  (data: ${DATA_DIR})`));
+const shutdown = () => { server.close(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

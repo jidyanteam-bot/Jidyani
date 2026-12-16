@@ -1,0 +1,24 @@
+# Render Blueprint — Marketing Pro shared server
+# Render > New > Blueprint > pick the repository that contains this file.
+services:
+  - type: web
+    name: marketing-pro
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: frankfurt          # closest Render region to Sudan
+    plan: starter              # a persistent disk needs a paid instance; the free plan loses data on every restart
+    healthCheckPath: /api/status
+    disk:
+      name: marketing-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SESSION_HOURS
+        value: "12"
+      - key: ANTHROPIC_API_KEY   # reads payment-receipt images; paste the key in the Render dashboard
+        sync: false

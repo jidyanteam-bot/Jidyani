@@ -1,0 +1,126 @@
+'use strict';
+/* ================= Realistic demo data ================= */
+async function seedDemo() {
+  let seed = 20261216;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  const pick = a => a[Math.floor(rnd() * a.length)];
+  const between = (a, b) => a + rnd() * (b - a);
+
+  // remove previous demo records (keep real admin)
+  for (const s of ['coupons', 'customers', 'orders', 'payouts', 'campaigns']) { await DB.clear(s); S.data[s] = []; }
+  for (const u of S.data.users.filter(u => u.role === 'marketer')) await remove('users', u.id);
+
+  const M = [
+    ['سارة أحمد', 'sara_ahmed', 'instagram', 128000, 12, 'influencer', 1.6],
+    ['محمد علي', 'mo_ali', 'tiktok', 342000, 10, 'influencer', 2.2],
+    ['Lina Haddad', 'lina.h', 'youtube', 86000, 15, 'influencer', 1.1],
+    ['عمر خالد', 'omar_k', 'snapchat', 61000, 8, 'affiliate', 0.8],
+    ['نور الهدى', 'nour_style', 'instagram', 214000, 12, 'ambassador', 1.9],
+    ['Yousef Saleh', 'yousef_tech', 'youtube', 151000, 10, 'influencer', 1.3],
+    ['ريم عبدالله', 'reem_daily', 'tiktok', 45000, 9, 'affiliate', 0.7],
+    ['خالد إبراهيم', 'khalid_deals', 'x', 29000, 7, 'affiliate', 0.4],
+    ['هبة مصطفى', 'heba_m', 'facebook', 73000, 8, 'ambassador', 0.6],
+    ['Ahmed Store Blog', 'ahmed_blog', 'website', 18000, 6, 'agency', 0.5]
+  ];
+  const now = new Date();
+  const salt = 'demo';
+  const pw = await hashPw('123456', salt);
+  const users = M.map(([name, username, platform, followers, commissionRate, type, weight], i) => ({
+    id: uid(), role: 'marketer', name, username, salt, password: pw, platform, followers, commissionRate, type, weight,
+    handle: '@' + username, phone: '+249 9' + String(10000000 + Math.floor(rnd() * 89999999)).slice(0, 8), email: username.replace('.', '') + '@mail.com',
+    status: i === 7 ? 'suspended' : 'active', payoutInfo: '', bankName: pick(['bok', 'bok', 'faisal', 'omdurman', 'wallet']), accountName: name, accountNumber: String(1000000 + Math.floor(rnd() * 8999999)),
+    age: 19 + Math.floor(rnd() * 18), gender: i % 2 ? 'm' : 'f', city: pick(['الخرطوم', 'أم درمان', 'بحري', 'بورتسودان', 'مدني']),
+    perms: { ...(i < 2 ? ROLES.senior : i === 8 || i === 9 ? ROLES.viewer : ROLES.sales) },
+    createdAt: addDays(now, -Math.floor(between(200, 400))).toISOString()
+  }));
+
+  const camps = [
+    { id: uid(), name: t('demoCamp1'), platform: 'instagram', budget: 4000, startDate: toDateInput(addDays(now, -150)), endDate: toDateInput(addDays(now, -120)), description: '' },
+    { id: uid(), name: t('demoCamp2'), platform: 'tiktok', budget: 2500, startDate: toDateInput(addDays(now, -100)), endDate: toDateInput(addDays(now, -70)), description: '' },
+    { id: uid(), name: t('demoCamp3'), platform: 'youtube', budget: 6000, startDate: toDateInput(addDays(now, -30)), endDate: toDateInput(addDays(now, -2)), description: '' },
+    { id: uid(), name: t('demoCamp4'), platform: 'snapchat', budget: 3000, startDate: toDateInput(addDays(now, -10)), endDate: toDateInput(addDays(now, 20)), description: '' }
+  ];
+
+  const coupons = [];
+  users.forEach((u, i) => {
+    const base = u.username.replace(/[^a-z]/gi, '').toUpperCase();
+    const d = [10, 15, 10, 12, 15, 10, 8, 5, 10, 7][i];
+    coupons.push({ id: uid(), code: (base.slice(0, 5) + 'XXXXX').slice(0, 5) + String(d).padStart(2, '0'), marketerId: u.id, discountType: 'percent', discountValue: d, commissionRate: '', maxUses: 0, minOrder: 0, expiresAt: '', campaignId: '', active: true, createdAt: u.createdAt });
+    if (i < 6) coupons.push({ id: uid(), code: (base.slice(0, 4) + 'XXXX').slice(0, 4) + ['VIP', 'SAL', 'NEW', 'GFT', 'EID', 'TEC'][i], marketerId: u.id, discountType: i % 2 ? 'fixed' : 'percent', discountValue: i % 2 ? 25 : 20, commissionRate: i % 2 ? '' : u.commissionRate + 3, maxUses: [300, 0, 150, 0, 400, 0][i], minOrder: i % 2 ? 150 : 0, expiresAt: i === 2 ? addDays(now, -5).toISOString() : '', campaignId: camps[i % 4].id, active: true, createdAt: addDays(now, -160).toISOString() });
+  });
+
+  const FN = ['أحمد', 'محمد', 'فاطمة', 'عائشة', 'يوسف', 'مريم', 'علي', 'سلمى', 'حسن', 'آمنة', 'Sami', 'Rana', 'خديجة', 'إبراهيم', 'Dina', 'Tariq', 'زينب', 'مصطفى', 'Hala', 'Omar'];
+  const LN = ['عثمان', 'الطيب', 'Hassan', 'الأمين', 'بابكر', 'Nasser', 'الزين', 'محجوب', 'Karim', 'إدريس', 'سليمان', 'Fadl'];
+  const CITIES = ['الخرطوم', 'أم درمان', 'بورتسودان', 'Riyadh', 'Dubai', 'Cairo', 'Jeddah', 'Doha'];
+  const customers = [];
+
+  const orders = [];
+  let no = 10001;
+  const totalW = users.reduce((a, u) => a + u.weight, 0);
+  const DAYS = 365;
+  for (let d = DAYS; d >= 0; d--) {
+    const day = addDays(now, -d);
+    const growth = 0.55 + (DAYS - d) / DAYS * 1.1;
+    const weekend = [4, 5].includes(day.getDay()) ? 1.35 : 1;
+    const spike = camps.some(c => +new Date(c.startDate) <= +day && +day <= +endOfDay(c.endDate)) ? 1.5 : 1;
+    const n = Math.floor(between(1, 5) * growth * weekend * spike);
+    for (let k = 0; k < n; k++) {
+      const when = new Date(day); when.setHours(Math.floor(between(9, 23)), Math.floor(rnd() * 60), 0, 0);
+      if (+when > +now) continue;
+      let coupon = null;
+      if (rnd() < 0.78) {
+        let r = rnd() * totalW, u = users[0];
+        for (const x of users) { r -= x.weight; if (r <= 0) { u = x; break; } }
+        if (u.status === 'suspended' && d < 60) continue;
+        const own = coupons.filter(c => c.marketerId === u.id && !(c.expiresAt && +new Date(c.expiresAt) < +when));
+        coupon = rnd() < 0.7 ? own[0] : pick(own);
+        if (coupon.campaignId) { const cp = camps.find(c => c.id === coupon.campaignId); if (!(+new Date(cp.startDate) <= +when && +when <= +endOfDay(cp.endDate))) coupon = own[0]; }
+      }
+      const subtotal = round2(Math.round(between(40, 650) * (rnd() < 0.1 ? 2.2 : 1)));
+      if (coupon && coupon.minOrder && subtotal < coupon.minOrder) coupon = coupons.find(c => c.marketerId === coupon.marketerId && !c.minOrder);
+      let cu;
+      if (!customers.length || rnd() < 0.38) {
+        cu = { id: uid(), name: pick(FN) + ' ' + pick(LN), phone: '+249 91' + String(1000000 + Math.floor(rnd() * 8999999)), email: '', city: pick(CITIES), marketerId: coupon ? coupon.marketerId : '', createdAt: when.toISOString() };
+        customers.push(cu);
+      } else cu = customers[customers.length - 1 - Math.floor(Math.pow(rnd(), 1.6) * customers.length)];
+      const calc = computeOrderDemo(subtotal, coupon, users);
+      const st = rnd();
+      const viaMk = coupon && d < 40 && rnd() < 0.3;
+      const bank = pick(['bok', 'bok', 'bok', 'faisal', 'omdurman', 'baraka', 'khartoumIslamic']);
+      orders.push({
+        id: uid(), number: no++, customerId: cu.id, couponId: coupon?.id || '', marketerId: coupon?.marketerId || '', subtotal,
+        discount: calc.discount, total: calc.total, commission: calc.commission, commissionRate: calc.rate,
+        status: viaMk && d < 3 ? 'pending' : d < 3 && st < 0.35 ? 'pending' : viaMk && st < 0.05 ? 'rejected' : st < 0.06 ? 'refunded' : 'completed',
+        channel: pick(['online', 'online', 'online', 'app', 'app', 'whatsapp', 'store']), note: '', createdAt: when.toISOString(), updatedAt: when.toISOString(),
+        ...(viaMk ? { source: 'marketer', createdBy: coupon.marketerId, submittedAt: when.toISOString(), buyerName: cu.name, buyerAddress: cu.city + '، ' + pick(['الحي الأول', 'حي الصفا', 'حي النصر', 'السوق المركزي', 'المربع 12']), payBank: bank, transferRef: String(Math.floor(1e9 + rnd() * 8.9e9)) + String(no), transferAt: when.toISOString(), ...(st < 0.05 && d >= 3 ? { rejectReason: 'المبلغ المحوّل لا يطابق' } : {}), items: pick(['عطر فاخر', 'ساعة ذكية', 'حقيبة جلد', 'سماعات لاسلكية', 'طقم عناية']) } : {})
+      });
+    }
+  }
+
+  const payouts = [];
+  users.forEach(u => {
+    for (let mth = 11; mth >= 1; mth--) {
+      const end = new Date(now.getFullYear(), now.getMonth() - mth + 1, 0, 23, 59);
+      const start = new Date(now.getFullYear(), now.getMonth() - mth, 1);
+      const earned = orders.filter(o => o.marketerId === u.id && o.status === 'completed' && +new Date(o.createdAt) >= +start && +new Date(o.createdAt) <= +end).reduce((a, o) => a + o.commission, 0);
+      if (earned > 0 && (mth > 1 || rnd() < 0.5)) payouts.push({ id: uid(), marketerId: u.id, amount: round2(earned), method: pick(['bank', 'bank', 'wallet', 'cash']), reference: 'TRX-' + Math.floor(100000 + rnd() * 899999), note: '', createdAt: addDays(end, 5).toISOString() });
+    }
+  });
+
+  users.forEach(u => delete u.weight);
+  const stamp = x => { x.updatedAt = x.updatedAt || nowISO(); x.createdAt = x.createdAt || nowISO(); return x; };
+  await DB.bulkPut('users', users.map(stamp)); S.data.users.push(...users);
+  for (const [k, arr] of [['coupons', coupons], ['customers', customers], ['orders', orders], ['payouts', payouts], ['campaigns', camps]]) {
+    await DB.bulkPut(k, arr.map(stamp)); S.data[k] = arr;
+  }
+  S.meta.nextOrderNo = no;
+  S.meta.demo = true;
+}
+function computeOrderDemo(subtotal, coupon, users) {
+  if (!coupon) return { discount: 0, total: subtotal, commission: 0, rate: 0 };
+  const discount = Math.min(round2(coupon.discountType === 'fixed' ? coupon.discountValue : subtotal * coupon.discountValue / 100), subtotal);
+  const total = round2(subtotal - discount);
+  const m = users.find(u => u.id === coupon.marketerId);
+  const rate = coupon.commissionRate !== '' ? +coupon.commissionRate : m.commissionRate;
+  return { discount, total, commission: round2(total * rate / 100), rate };
+}
