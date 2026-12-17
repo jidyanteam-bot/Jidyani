@@ -363,6 +363,7 @@ VIEWS.settings = () => {
         ${item('editProfile', 'user', t('editProfile'), esc(S.user.name) + ' · @' + esc(S.user.username))}
         ${item('changePassword', 'lock', t('changePassword'))}
         ${!admin && !Remote.on ? '' : item('serverSheet', 'globe', t('serverMode'), Remote.on ? t('connectedTo') + ' ' + esc(Remote.host()) : t('localMode'))}
+        ${admin && Remote.on ? item('inviteMarketers', 'megaphone', t('inviteMarketers'), t('mApp')) : ''}
       </div>
       ${admin ? `
       <div class="section-title"><span>${t('adminAccounts')}</span><button data-act="addAdmin">+ ${t('addAdmin')}</button></div>
@@ -481,6 +482,7 @@ VIEWS.home = () => {
     title: t('hello') + (isRTL() ? '، ' : ', ') + S.user.name.split(' ')[0],
     html: `
       ${S.user.status !== 'active' ? `<div class="card" style="border-color:var(--warn);margin-bottom:12px">${ic('info')} ${t('accountNotActive')}</div>` : ''}
+      ${feedCard()}
       <div class="hero"><div class="lbl">${t('availableBalance')}</div><div class="big num">${fmtMoney(b.balance)}</div>
         <div class="row"><div>${t('totalEarned')}<b class="num">${fmtMoney(b.earned, true)}</b></div><div>${t('pendingComm')}<b class="num">${fmtMoney(b.pending, true)}</b></div><div>${t('yourRank')}<b class="num">${rk.rank ? '#' + rk.rank + ' / ' + rk.of : '—'}</b></div></div></div>
       ${codes[0] ? `<div class="coupon-card" style="margin-top:14px" data-act="couponSheet" data-id="${codes[0].id}"><div class="small" style="opacity:.8">${t('yourCode')}</div><div class="code">${esc(codes[0].code)}</div>

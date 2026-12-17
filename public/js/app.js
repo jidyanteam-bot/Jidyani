@@ -24,7 +24,7 @@ function buildShell() {
   const navBtn = ([r, i, perm]) => perm && !can(perm) ? '' : `<button data-go="#/${r}" data-r="${r}">${ic(i, 'o')}${ic(i, 'f', true)}<span>${t('nav_' + r)}</span></button>`;
   $('#app').innerHTML = `
     <aside class="side">
-      <div class="brand"><div class="logo">${ic('seal', '', true)}</div><div><h1>${esc(S.meta.company || t('appName'))}</h1><p>${t('appTag')}</p></div></div>
+      <div class="brand"><div class="logo">${ic(BRAND_ICON, '', true)}</div><div><h1>${esc(S.meta.company || t('appName'))}</h1><p>${t('appTag')}</p></div></div>
       <nav>${NAV[role].side.map(navBtn).join('')}</nav>
       <div style="flex:1"></div>
       <button class="btn ghost block" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
@@ -33,6 +33,7 @@ function buildShell() {
       <header class="appbar" id="appbar">
         <button class="icon-btn hidden" id="backBtn">${ic('back', 'flip')}</button>
         <h1 id="title"></h1>
+        ${role !== 'admin' ? `<button class="icon-btn bell" data-act="feed" title="${t('updates')}">${ic('bell')}<span class="badge" id="bellBadge" hidden></span></button>` : ''}
         <button class="icon-btn" data-act="toggleLang" title="${t('language')}"><span style="font-weight:700;font-size:13px">${S.prefs.lang === 'ar' ? 'EN' : 'ع'}</span></button>
         <button class="icon-btn" data-act="toggleTheme" title="${t('theme')}">${ic(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</button>
       </header>
@@ -66,6 +67,7 @@ function render() {
   window.scrollTo(0, keepScroll);
   lastRoute = routeKey;
   onScroll();
+  paintBell();
 }
 function rerender(full) { if (full || !S.user) shellBuilt = false; render(); }
 
@@ -94,7 +96,7 @@ function authTop() {
     <button class="icon-btn" data-act="toggleLang"><span style="font-weight:700;font-size:13px">${S.prefs.lang === 'ar' ? 'EN' : 'ع'}</span></button>
     <button class="icon-btn" data-act="toggleTheme">${ic(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</button></div>`;
 }
-const brandHTML = () => `<div class="brand"><div class="logo">${ic('seal', '', true)}</div><div><h1>${esc(S.meta.company || t('appName'))}</h1><p>${t('appTag')}</p></div></div>`;
+const brandHTML = () => `<div class="brand"><div class="logo">${ic(BRAND_ICON, '', true)}</div><div><h1>${esc(S.meta.company || t('appName'))}</h1><p>${t('appTag')}</p></div></div>`;
 
 function renderAuth(mode) {
   shellBuilt = false; destroyCharts(); $('#fabSlot') && ($('#fabSlot').innerHTML = '');
@@ -102,6 +104,11 @@ function renderAuth(mode) {
   mode = !hasAdmin ? 'setup' : (mode || S.ui.authMode || 'login');
   S.ui.authMode = mode;
   let html = '';
+  if (IS_MARKETER_APP && mode === 'setup') {
+    html = `<div class="empty">${ic('clock', '', true)}<p>${t('notSetUp')}</p></div><button class="btn primary block" data-act="retryServer">${ic('refresh')}${t('retry')}</button>`;
+    $('#app').innerHTML = `<div class="auth">${authTop()}${brandHTML()}${html}${serverChip()}</div>`;
+    return;
+  }
   if (mode === 'setup') {
     html = `<h2>${t('welcomeSetup')}</h2><p class="muted" style="margin:0 0 20px">${t('setupHint')}</p>
       <form id="authForm" autocomplete="off">
@@ -208,10 +215,13 @@ async function submitAuth(mode, f, err) {
     }
 }
 function login(u) {
+  if (IS_MARKETER_APP && u.role === 'admin') { if (Remote.on) Remote.logout(); toast(t('adminUseMain'), 'lock'); return renderAuth('login'); }
   S.user = u; // kept in memory only — closing the app signs the user out
   shellBuilt = false;
+  Feed.check();
   location.hash = '#/' + (u.role === 'admin' ? 'dashboard' : 'home');
   render();
+  if (IS_MARKETER_APP && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
 }
 function logout() { if (Remote.on) Remote.logout(); S.user = null; S.ui = {}; closeAllSheets(); history.replaceState(null, '', '#/'); renderAuth('login'); }
 
@@ -244,11 +254,13 @@ function uniqueCode(base) {
 /* ================= Boot ================= */
 (async function boot() {
   applyLang(); applyTheme();
+  if (IS_MARKETER_APP) takeLaunchLink();
   try {
     // served by the company server itself (web version)? use it automatically
     if (!Remote.on && !localStorage.getItem('mp_local') && /^https?:$/.test(location.protocol) && location.hostname !== 'appassets.androidplatform.net') {
       try { const r = await Remote.probe(location.origin); Remote.url = r.url; } catch (e) { }
     }
+    if (IS_MARKETER_APP && !Remote.on) { hideSplash(); return renderConnect(); }
     if (Remote.on) {
       Object.assign(DB, RemoteDB);
       try { await Remote.refreshInfo(); }
@@ -310,7 +322,7 @@ ACTIONS.serverSheet = () => {
     } catch (e) { errEl.textContent = e.code === 'offline' ? t('serverUnreachable') : errText(e); return false; }
   }, {
     submitLabel: t('connect'),
-    extraFoot: Remote.on ? `<button class="btn ghost" data-act="useLocal">${t('useLocal')}</button>` : '',
+    extraFoot: Remote.on && !IS_MARKETER_APP ? `<button class="btn ghost" data-act="useLocal">${t('useLocal')}</button>` : '',
     onMount(el, form) {
       const test = async () => {
         const p = el.querySelector('#probe');

@@ -431,3 +431,10 @@ html.is-offline body::after{content:attr(data-off);position:fixed;top:calc(env(s
 .spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--border);border-top-color:var(--primary);animation:rcspin .8s linear infinite;display:inline-block}
 @keyframes rcspin{to{transform:rotate(360deg)}}
 .ltr-inline{direction:ltr;unicode-bidi:isolate}
+
+/* ---------- Updates feed ---------- */
+.bell{position:relative}
+.bell .badge{position:absolute;top:4px;inset-inline-end:4px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--danger);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;line-height:1}
+.bell .badge[hidden]{display:none}
+.item.unread{background:var(--primary-soft)}
+.item.unread .t{font-weight:600}

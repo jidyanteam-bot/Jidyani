@@ -123,11 +123,14 @@ const Remote = {
   },
   stopSync() { clearInterval(this.timer); this.timer = null; },
   async tick() {
-    if (document.hidden || !this.token) return;
+    if (!this.token) return;
+    // in the background only the marketer app keeps checking (every minute) so it can notify
+    if (document.hidden && (!IS_MARKETER_APP || Date.now() - (this.lastTick || 0) < 55000)) return;
+    this.lastTick = Date.now();
     try {
       const changed = await this.pull(false);
       if (this.needRebuild) { this.needRebuild = false; await this.pull(true); }
-      if (changed) this.refreshView();
+      if (changed) { Feed.check(); if (!document.hidden) this.refreshView(); else this.pending = true; }
     } catch (e) { }
   },
   /* re-render only when the user is not in the middle of something */
@@ -138,7 +141,7 @@ const Remote = {
     rerender(true);
   }
 };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Remote.on && Remote.token) Remote.tick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Remote.on && Remote.token) { Remote.lastTick = 0; if (Remote.pending) Remote.refreshView(); Remote.tick(); } });
 document.addEventListener('focusout', () => setTimeout(() => { if (Remote.pending && !S.sheets.length) Remote.refreshView(); }, 400));
 
 function normServerUrl(u) {
