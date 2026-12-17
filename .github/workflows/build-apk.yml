@@ -23,7 +23,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Restore signing key
+        env:
+          DDF_KEYSTORE: ${{ secrets.DDF_KEYSTORE }}
+        run: |
+          if [ -n "$DDF_KEYSTORE" ]; then echo "$DDF_KEYSTORE" | base64 -d > app/ddf-stock.jks; echo "Using fixed signing key"; else echo "No DDF_KEYSTORE secret: using a temporary key"; fi
+
       - name: Build APK
+        env:
+          DDF_KEYSTORE_PASSWORD: ${{ secrets.DDF_KEYSTORE_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
       - name: Rename APK

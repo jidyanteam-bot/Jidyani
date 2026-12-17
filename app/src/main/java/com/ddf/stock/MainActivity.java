@@ -2,7 +2,10 @@ package com.ddf.stock;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -93,6 +96,13 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        // make sure the last typed value is written to the database before the app goes to background
+        if (web != null) web.evaluateJavascript("window.flushSave&&window.flushSave()", null);
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         web.saveState(outState);
@@ -130,6 +140,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setDark(final boolean dark) {
             runOnUiThread(() -> applyBars(dark));
+        }
+
+        @JavascriptInterface
+        public void copy(String text) {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("DDF", text));
         }
 
         /** Saves an exported file (CSV / JSON backup) to the phone's Downloads folder. */
