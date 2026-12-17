@@ -101,9 +101,15 @@ async function loadReceipt(file, rc, onChange) {
     if (stale()) return; onChange();
     rc.hash = await sha256Hex(rc.dataUrl);
     if (Remote.on) {
-      const j = await Remote.call('POST', '/api/receipts', { image: rc.dataUrl }, { timeout: 180000 });
+      let j = null;
+      rc.queued = false;
+      if (Offline.active) rc.queued = true;
+      else try { j = await Remote.call('POST', '/api/receipts', { image: rc.dataUrl }, { timeout: 180000 }); }
+      catch (e) { if (e.code === 'offline' && Outbox.ready()) rc.queued = true; else throw e; }
       if (stale()) return;
-      Object.assign(rc, { receiptId: j.receiptId, extracted: j.extracted, aiError: j.aiError || '' });
+      if (rc.queued) {
+        if (Outbox.items.some(x => x.hash === rc.hash)) throw Object.assign(new Error('outboxDupImage'), { code: 'outboxDupImage' });
+      } else Object.assign(rc, { receiptId: j.receiptId, extracted: j.extracted, aiError: j.aiError || '' });
     } else {
       const used = S.data.orders.find(o => o.receiptHash === rc.hash);
       if (used) throw Object.assign(new Error('receiptDup'), { code: 'receiptDup', data: { order: used.number } });
@@ -139,6 +145,7 @@ function receiptPanelHTML(rc) {
   else if (rc.state === 'error') status = `<div class="rc-status bad">${ic('x')} ${esc(rc.error)}</div>`;
   else if (rc.extracted && !rc.extracted.is_receipt) status = `<div class="rc-status bad">${ic('x')} ${t('c_receiptInvalid')}</div>${rc.extracted.notes ? `<div class="small muted">${esc(rc.extracted.notes)}</div>` : ''}`;
   else if (rc.extracted) status = `<div class="rc-status ok">${ic('sparkles')} ${t('receiptRead')}</div><button type="button" class="btn ghost sm" id="rcFill">${ic('magic')}${t('useReceiptValues')}</button>`;
+  else if (rc.queued) status = `<div class="rc-status warn">${ic('clock')} ${t('receiptQueued')}</div>`;
   else status = `<div class="rc-status warn">${ic('info')} ${rc.aiError && rc.aiError !== 'notConfigured' ? t('receiptAiFailed', { k: t('ai_' + rc.aiError) }) : t('receiptUnverified')}</div>`;
   return `<div class="rc-box">${thumb}<div class="rc-side">${status}</div></div>
     <div class="checks" id="rcChecks"></div>

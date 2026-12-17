@@ -60,7 +60,7 @@ function render() {
   $('#title').textContent = v.title || t('nav_' + name);
   $('#backBtn').classList.toggle('hidden', !v.back);
   $('#content').innerHTML = `<div class="view">${v.html || ''}</div>`;
-  $('#fabSlot').innerHTML = v.fab && !Offline.active ? `<button class="fab" data-act="${v.fab}">${ic('plus')}</button>` : '';
+  $('#fabSlot').innerHTML = v.fab && (!Offline.active || (v.fab === 'addOrder' && Outbox.ready())) ? `<button class="fab" data-act="${v.fab}">${ic('plus')}</button>` : '';
   const activeTab = v.tab || name;
   $$('[data-r]').forEach(b => b.classList.toggle('active', b.dataset.r === activeTab));
   v.mount && v.mount($('#content'));
@@ -238,6 +238,7 @@ function login(u) {
   render();
   if (IS_MARKETER_APP && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
   Push.setup();
+  if (IS_MARKETER_APP) Outbox.load().then(() => { Outbox.paint(); Outbox.flush(); }).catch(() => { });
 }
 function logout() { Offline.end(); if (Remote.on) Remote.logout(); S.user = null; S.ui = {}; closeAllSheets(); history.replaceState(null, '', '#/'); renderAuth('login'); }
 

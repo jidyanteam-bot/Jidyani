@@ -408,7 +408,7 @@ VIEWS.settings = () => {
       </div>
       <div class="card" style="margin-top:14px"><div class="small muted">${ic('database')} ${t('dbStats', { u: fmtNum(S.data.users.length), c: fmtNum(S.data.coupons.length), o: fmtNum(S.data.orders.length), cu: fmtNum(S.data.customers.length) })}</div></div>` : ''}
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
-      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.2.1' : '3.2.3'}</p>`,
+      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.3.0' : '3.2.4'}</p>`,
     mount() {
       $('#autoLock').onchange = e => { S.prefs.autoLock = +e.target.value; savePrefs(); toast(t('saved')); };
       const bf = $('#bizForm');
@@ -483,6 +483,7 @@ VIEWS.home = () => {
     title: t('hello') + (isRTL() ? '، ' : ', ') + S.user.name.split(' ')[0],
     html: `
       ${S.user.status !== 'active' ? `<div class="card" style="border-color:var(--warn);margin-bottom:12px">${ic('info')} ${t('accountNotActive')}</div>` : ''}
+      ${outboxHTML()}
       ${feedCard()}
       <div class="hero"><div class="lbl">${t('availableBalance')}</div><div class="big num">${fmtMoney(b.balance)}</div>
         <div class="row"><div>${t('totalEarned')}<b class="num">${fmtMoney(b.earned, true)}</b></div><div>${t('pendingComm')}<b class="num">${fmtMoney(b.pending, true)}</b></div><div>${t('yourRank')}<b class="num">${rk.rank ? '#' + rk.rank + ' / ' + rk.of : '—'}</b></div></div></div>
@@ -523,7 +524,8 @@ VIEWS.mysales = () => {
     title: t('nav_mysales'), fab: can('recordSales') ? 'addOrder' : null,
     html: `${chips('msFilter', ['all', 'completed', 'pending', 'rejected', 'refunded'], v => v === 'all' ? t('all') : t('st_' + v), 'all')}
       <div class="small muted" style="margin:0 2px 10px">${t('mySalesHint')}</div>
-      ${can('recordSales') && Offline.active ? `<div class="card small muted" style="margin-bottom:12px">${ic('globe')} ${t('offlineMode')}</div>` : can('recordSales') ? `<button class="btn primary block" style="margin-bottom:12px" data-act="addOrder">${ic('plus')}${t('recordSale')}</button>` : `<div class="card" style="margin-bottom:12px">${ic('lock')} ${t('noRecordPerm')}</div>`}
+      ${outboxHTML()}
+      ${can('recordSales') && Offline.active && !Outbox.ready() ? `<div class="card small muted" style="margin-bottom:12px">${ic('globe')} ${t('offlineMode')}</div>` : can('recordSales') ? `<button class="btn primary block" style="margin-bottom:12px" data-act="addOrder">${ic('plus')}${t('recordSale')}</button>` : `<div class="card" style="margin-bottom:12px">${ic('lock')} ${t('noRecordPerm')}</div>`}
       <div id="list">${limited('ms', arr, o => orderRow(o, true), 'cart')}</div>`
   };
 };
@@ -1083,8 +1085,14 @@ function saleForm() {
     if (!r.ok) { toast(t('conditionsNotMet'), 'x'); form.querySelector('#checks').scrollIntoView({ block: 'center', behavior: 'smooth' }); return false; }
     const at = new Date(f.transferAt).toISOString();
     if (Remote.on) { // the server re-checks every condition and assigns the order number
+      const queue = async () => { // no connection: keep it on the phone and send it later
+        try { await Outbox.add(f, at, rc); } catch (e) { toast(errText(e), 'x'); return false; }
+        toast(t('outboxQueued'), 'clock'); render();
+      };
+      if (Offline.active || rc.queued) return Outbox.ready() ? queue() : (toast(t('offlineMode'), 'globe'), false);
       let j;
-      try { j = await Remote.call('POST', '/api/sales', { ...f, transferAt: at, receiptId: rc.receiptId || undefined, manualReview: !!f.manualReview }); } catch (e) { toast(errText(e), 'x'); return false; }
+      try { j = await Remote.call('POST', '/api/sales', { ...f, transferAt: at, receiptId: rc.receiptId || undefined, manualReview: !!f.manualReview }); }
+      catch (e) { if (e.code === 'offline' && Outbox.ready()) return queue(); toast(errText(e), 'x'); return false; }
       S.data.customers.push(j.customer); S.data.orders.push(j.order);
       toast(t('awaitApproval'), 'check'); render(); return;
     }
