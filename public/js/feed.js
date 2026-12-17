@@ -104,7 +104,8 @@ const Feed = {
   announce(ev) {
     paintBell();
     const text = ev.map(e => t(e.k, e.p));
-    if (document.hidden && Native && window.AndroidBridge.notify) {
+    // with Firebase on, the server already sends this as a push notification: don't show it twice
+    if (document.hidden && Native && window.AndroidBridge.notify && !Push.active) {
       try { AndroidBridge.notify(ev.length === 1 ? t('notifTitle') : t('notifTitle') + ' · ' + ev.length, text.join('\n')); } catch { /* old app */ }
     } else toast(text[0] + (ev.length > 1 ? ` (+${ev.length - 1})` : ''), ev[0].ic);
   },
@@ -143,6 +144,32 @@ ACTIONS.feedOpen = id => {
   const go = x.go || '';
   if (go.startsWith('order:')) { const oid = go.slice(6); if (byId('orders', oid)) setTimeout(() => ACTIONS.mySaleSheet(oid), 250); else location.hash = '#/mysales'; }
   else if (go) location.hash = go;
+};
+
+/* ---------- Push notifications (Firebase) — reach the marketer even when the app is closed ---------- */
+const Push = {
+  active: false, token: '',
+  /* after sign-in: hand the server's Firebase settings to Android and register this device */
+  setup() {
+    this.active = false;
+    const cfg = Remote.on && Remote.info && Remote.info.push;
+    if (!IS_MARKETER_APP || !cfg || !Native || !window.AndroidBridge.pushConfigure) return;
+    try {
+      const r = AndroidBridge.pushConfigure(JSON.stringify(cfg));
+      if (r === 'ok') AndroidBridge.requestPushToken();
+    } catch { /* older app build */ }
+  },
+  /* explicit sign-out only: closing the app keeps notifications coming */
+  signOut() {
+    if (!this.token) return;
+    Remote.call('DELETE', '/api/me/push?token=' + encodeURIComponent(this.token)).catch(() => {});
+    try { AndroidBridge.pushUnregister(); } catch { /* older app build */ }
+    this.token = ''; this.active = false;
+  }
+};
+window.__onPushToken = async tok => {
+  if (!tok || !Remote.token || !S.user) return;
+  try { await Remote.call('POST', '/api/me/push', { token: tok, lang: S.prefs.lang }); Push.token = tok; Push.active = true; } catch { /* push stays off */ }
 };
 
 /* ---------- Marketer Pro: connect screen and join links ---------- */

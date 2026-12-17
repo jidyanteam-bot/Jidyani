@@ -133,6 +133,28 @@ docker compose logs app | grep -i "setup code"     # رمز الإعداد لأ�
 >
 > الصور تُحفظ في قاعدة البيانات `data/marketing.db`، ولا تدخل في ملف النسخ الاحتياطي JSON. انسخ ملف قاعدة البيانات للاحتفاظ بها.
 
+## 4-ج) الإشعارات والتطبيق مغلق (Firebase)
+
+يرسل الخادم إشعاراً إلى هاتف المسوق عبر Firebase Cloud Messaging، فيصل حتى لو كان تطبيق «المسوق برو» مغلقاً تماماً. هذه الخطوة اختيارية، وبدونها يعمل كل شيء كما كان.
+
+1. افتح [console.firebase.google.com](https://console.firebase.google.com) وأنشئ مشروعاً جديداً (Google Analytics غير ضروري).
+2. أضف تطبيق Android باسم الحزمة **`com.marketingpro.marketer`** بالضبط، ثم نزّل الملف `google-services.json`. لا حاجة لاتباع باقي خطوات إضافة الـ SDK.
+3. من إعدادات المشروع ← **Service accounts** ← **Generate new private key**، نزّل ملف حساب الخدمة (JSON). هذا الملف سري، فلا تشاركه ولا ترفعه إلى GitHub.
+4. في Render افتح الخدمة ← **Environment** ← **Secret Files** وأضف ملفين:
+   - `firebase-service-account.json` بمحتوى ملف حساب الخدمة.
+   - `google-services.json` بمحتوى الملف من الخطوة 2.
+
+   بديل: ضع المحتوى في المتغيرين `FCM_SERVICE_ACCOUNT` و `FCM_GOOGLE_SERVICES`. على VPS ضعهما في ملف `.env` أو مرّر الملفين إلى `/etc/secrets/`.
+5. أعد النشر. يظهر في السجل: `Push notifications: on`.
+6. لا تحتاج لبناء التطبيق من جديد. يأخذ التطبيق إعداد Firebase من الخادم عند تسجيل الدخول، ثم يسجّل الهاتف لاستقبال الإشعارات.
+
+**ما يصل كإشعار:** اعتماد الطلب أو رفضه أو استرجاعه، والطلبات الجديدة بكود المسوق، وتغيير الكود أو الخصم أو إيقافه، ونسبة العمولة، والمدفوعات، والصلاحيات، وشروط القبول، ونتيجة إعادة قراءة الإشعار، وإيقاف الحساب. يصل الإشعار بلغة المسوق، والضغط عليه يفتح التطبيق.
+
+**ملاحظات:**
+- يبقى الهاتف مسجلاً بعد إغلاق التطبيق، فهذا هو الهدف. يتوقف عن استقبال الإشعارات فقط عند الضغط على «تسجيل الخروج».
+- الإشعارات لتطبيق «المسوق برو» فقط. تطبيق الإدارة لا يستقبل إشعارات Firebase.
+- الخطة المجانية من Firebase تكفي، فإرسال FCM مجاني.
+
 ## 5) النسخ الاحتياطي
 
 - **من التطبيق:** الإعدادات ← نسخ احتياطي. ينزّل ملف JSON كاملاً، فيه بصمات كلمات المرور، فاحفظه بأمان.
@@ -154,6 +176,8 @@ docker compose logs app | grep -i "setup code"     # رمز الإعداد لأ�
 | `ANTHROPIC_API_KEY` | — | مفتاح Claude لقراءة صور إشعارات الدفع |
 | `RECEIPTS_PER_HOUR` | 30 | حد رفع الإشعارات لكل مسوق في الساعة (للتحكم في التكلفة) |
 | `RUN_AS` | node | المستخدم الذي يتحول إليه الخادم إذا بدأ بصلاحية root |
+| `FCM_SERVICE_ACCOUNT` | — | ملف حساب الخدمة من Firebase (نص JSON أو base64)، أو الملف السري `/etc/secrets/firebase-service-account.json` |
+| `FCM_GOOGLE_SERVICES` | — | محتوى `google-services.json` (نص JSON أو base64)، أو الملف السري `/etc/secrets/google-services.json` |
 
 ## 7) الواجهة البرمجية (للمطورين)
 
@@ -165,6 +189,8 @@ PUT|DELETE /api/data/:store/:id          ← مع فحص الصلاحيات
 POST /api/receipts                       ← رفع صورة الإشعار وقراءتها
 GET  /api/receipts/:id/image             ← الصورة (للمدير أو صاحبها)
 POST /api/receipts/:id/read              ← إعادة القراءة (للمدير)
+POST /api/me/push                        ← تسجيل الهاتف لإشعارات Firebase {token, lang}
+DELETE /api/me/push?token=…              ← إلغاء تسجيل الهاتف
 POST /api/sales                          ← تسجيل بيع المسوق مع إعادة فحص كل الشروط والإشعار
 POST /api/me/password
 PUT  /api/meta

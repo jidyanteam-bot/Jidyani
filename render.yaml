@@ -22,3 +22,9 @@ services:
         value: "12"
       - key: ANTHROPIC_API_KEY   # reads payment-receipt images; paste the key in the Render dashboard
         sync: false
+      # Firebase push for the marketer app (optional). Either paste the JSON here,
+      # or upload Secret Files named firebase-service-account.json and google-services.json.
+      - key: FCM_SERVICE_ACCOUNT
+        sync: false
+      - key: FCM_GOOGLE_SERVICES
+        sync: false

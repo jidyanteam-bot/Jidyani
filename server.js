@@ -11,8 +11,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const ReceiptCore = require('./lib/receipt-core');
+const { createPush } = require('./lib/push');
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const PORT = +process.env.PORT || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -59,6 +60,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, order_id TEXT, mime TEXT NOT NULL, data BLOB NOT NULL, sha256 TEXT NOT NULL, extracted TEXT, ai_error TEXT, created INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS receipts_sha ON receipts (sha256);
   CREATE INDEX IF NOT EXISTS receipts_order ON receipts (order_id);
+  CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'ar', updated INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS push_user ON push_tokens (user_id);
   CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, user_id TEXT, action TEXT NOT NULL, store TEXT, rec_id TEXT, ip TEXT, detail TEXT);
 `);
 const Q = {
@@ -87,6 +90,10 @@ const Q = {
   rcDelAllLinked: db.prepare('DELETE FROM receipts WHERE order_id IS NOT NULL'),
   rcPurge: db.prepare('DELETE FROM receipts WHERE order_id IS NULL AND created < ?'),
   rcCountUser: db.prepare('SELECT COUNT(*) AS n FROM receipts WHERE user_id = ? AND created > ?'),
+  ptSet: db.prepare('INSERT INTO push_tokens (token, user_id, lang, updated) VALUES (?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, lang = excluded.lang, updated = excluded.updated'),
+  ptDel: db.prepare('DELETE FROM push_tokens WHERE token = ?'),
+  ptDelUser: db.prepare('DELETE FROM push_tokens WHERE user_id = ?'),
+  ptOf: db.prepare('SELECT token, lang FROM push_tokens WHERE user_id = ?'),
   audit: db.prepare('INSERT INTO audit (ts, user_id, action, store, rec_id, ip, detail) VALUES (?, ?, ?, ?, ?, ?, ?)')
 };
 const kvGet = k => { const r = Q.kvGet.get(k); return r ? r.value : null; };
@@ -339,7 +346,7 @@ function removeRecord(user, store, id) {
   inTx(() => {
     delRec(store, id);
     if (store === 'orders') Q.rcDelOrder.run(id);
-    if (store === 'users') { if (!activeAdmins().length) throw E(400, 'lastAdmin'); Q.secDel.run(id); Q.sesDelUser.run(id); }
+    if (store === 'users') { if (!activeAdmins().length) throw E(400, 'lastAdmin'); Q.secDel.run(id); Q.sesDelUser.run(id); Q.ptDelUser.run(id); }
   });
 }
 
@@ -414,6 +421,65 @@ function sniffImage(buf) {
 }
 const receiptOpts = () => ({ accounts: meta.receiptAccounts, refTaken: (ref, bank) => refTaken(ref, bank) });
 setInterval(() => Q.rcPurge.run(Date.now() - 24 * 3600e3), 3600e3).unref();
+
+/* ---------------- Push notifications to marketers (Marketer Pro app) ---------------- */
+const push = createPush({ onDeadToken: tk => Q.ptDel.run(tk) });
+const PUSH_TEXT = {
+  ar: {
+    title: 'المسوق برو', approved: 'تم اعتماد طلبك #{n} بمبلغ {amount}. عمولتك {commission}', rejected: 'تم رفض طلبك #{n}: {reason}', refunded: 'تم استرجاع الطلب #{n}',
+    reopened: 'أُعيد الطلب #{n} إلى المراجعة', newOrder: 'طلب جديد بكودك #{n} بمبلغ {amount}', orderRemoved: 'حُذف الطلب #{n}',
+    newCode: 'أُضيف لك كود خصم جديد: {code}', codeChanged: 'تغيّر كودك من {from} إلى {to}', discount: 'خصم الكود {code} أصبح {v}',
+    codeOff: 'تم إيقاف الكود {code}', codeOn: 'تم تفعيل الكود {code}', codeRemoved: 'حُذف الكود {code}', rate: 'نسبة عمولتك أصبحت {v}%',
+    payout: 'تم صرف {amount} لك', rules: 'تغيّرت شروط قبول الطلبات', perms: 'تغيّرت صلاحياتك في التطبيق', receipt: 'تمت مراجعة إشعار الطلب #{n}',
+    suspended: 'تم إيقاف حسابك مؤقتاً', activated: 'تم تفعيل حسابك'
+  },
+  en: {
+    title: 'Marketer Pro', approved: 'Your order #{n} for {amount} was approved. Your commission: {commission}', rejected: 'Your order #{n} was rejected: {reason}', refunded: 'Order #{n} was refunded',
+    reopened: 'Order #{n} is back under review', newOrder: 'New order with your code #{n} for {amount}', orderRemoved: 'Order #{n} was removed',
+    newCode: 'New discount code added for you: {code}', codeChanged: 'Your code changed from {from} to {to}', discount: 'Code {code} discount is now {v}',
+    codeOff: 'Code {code} was paused', codeOn: 'Code {code} was activated', codeRemoved: 'Code {code} was removed', rate: 'Your commission rate is now {v}%',
+    payout: '{amount} was paid out to you', rules: 'The order acceptance rules changed', perms: 'Your app permissions changed', receipt: 'Receipt of order #{n} reviewed',
+    suspended: 'Your account was suspended', activated: 'Your account was activated'
+  }
+};
+const fmtAmt = v => `${(Math.round((+v || 0) * 100) / 100).toLocaleString('en-US')} ${meta.currency || ''}`.trim();
+function notifyUser(userId, key, p = {}, go = '') {
+  if (!push.enabled || !userId) return;
+  const byLang = {};
+  for (const r of Q.ptOf.all(userId)) (byLang[r.lang === 'en' ? 'en' : 'ar'] ||= []).push(r.token);
+  for (const [lang, tokens] of Object.entries(byLang)) {
+    const T = PUSH_TEXT[lang];
+    push.send(tokens, T.title, T[key].replace(/\{(\w+)\}/g, (_, k) => p[k] ?? ''), { go });
+  }
+}
+/* what changed for a marketer after an admin write: mirrors the in-app updates feed */
+function pushForChange(store, prev, rec) {
+  if (!push.enabled) return;
+  if (store === 'orders') {
+    const o = rec || prev, mid = o && o.marketerId; if (!mid) return;
+    const n = String(o.number || ''), go = 'order:' + o.id;
+    if (!rec) { if (!(prev.createdBy === mid && prev.status === 'pending')) notifyUser(mid, 'orderRemoved', { n }, '#/mysales'); return; }
+    if (!prev || prev.marketerId !== mid) { if (rec.createdBy !== mid) notifyUser(mid, 'newOrder', { n, amount: fmtAmt(rec.total) }, go); return; }
+    if (prev.status !== rec.status) {
+      const k = { completed: 'approved', rejected: 'rejected', refunded: 'refunded', pending: 'reopened' }[rec.status];
+      if (k) notifyUser(mid, k, { n, amount: fmtAmt(rec.total), commission: fmtAmt(rec.commission), reason: rec.rejectReason || '—' }, go);
+    } else if (prev.receiptCheck && rec.receiptCheck && prev.receiptCheck !== rec.receiptCheck) notifyUser(mid, 'receipt', { n }, go);
+  } else if (store === 'coupons') {
+    const c = rec || prev, mid = c.marketerId; if (!mid) return;
+    if (!rec) return notifyUser(mid, 'codeRemoved', { code: prev.code }, '#/mycodes');
+    if (!prev || prev.marketerId !== mid) return notifyUser(mid, 'newCode', { code: rec.code }, '#/mycodes');
+    if (prev.code !== rec.code) notifyUser(mid, 'codeChanged', { from: prev.code, to: rec.code }, '#/mycodes');
+    if (prev.discountType !== rec.discountType || +prev.discountValue !== +rec.discountValue) notifyUser(mid, 'discount', { code: rec.code, v: rec.discountType === 'percent' ? rec.discountValue + '%' : fmtAmt(rec.discountValue) }, '#/mycodes');
+    if (!!prev.active !== !!rec.active) notifyUser(mid, rec.active ? 'codeOn' : 'codeOff', { code: rec.code }, '#/mycodes');
+  } else if (store === 'users') {
+    if (!prev || !rec || rec.role !== 'marketer') return;
+    if (prev.status !== rec.status) notifyUser(rec.id, rec.status === 'active' ? 'activated' : 'suspended');
+    if (+prev.commissionRate !== +rec.commissionRate) notifyUser(rec.id, 'rate', { v: +rec.commissionRate || 0 }, '#/earnings');
+    if (JSON.stringify(permsOf(prev)) !== JSON.stringify(permsOf(rec))) notifyUser(rec.id, 'perms', {}, '#/more');
+  } else if (store === 'payouts') {
+    if (!prev && rec && rec.marketerId) notifyUser(rec.marketerId, 'payout', { amount: fmtAmt(rec.amount) }, '#/earnings');
+  }
+}
 
 /* ---------------- Bulk apply (demo data, restore, wipe) ---------------- */
 async function applyBulk(user, body) {
@@ -499,7 +565,23 @@ const adminOnly = u => { if (u.role !== 'admin') throw E(403, 'noPermission'); }
 const routes = [];
 const route = (method, pattern, handler, opts = {}) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, opts });
 
-route('GET', '/api/status', () => ({ app: 'marketing-pro', version: VERSION, hasAdmin: hasAdmin(), receiptAI: RECEIPT_AI, ...publicMeta() }), { public: true });
+route('GET', '/api/status', () => ({ app: 'marketing-pro', version: VERSION, hasAdmin: hasAdmin(), receiptAI: RECEIPT_AI, push: push.clientConfig, ...publicMeta() }), { public: true });
+
+/* this device wants push notifications for the signed-in marketer (kept after the session ends, removed on sign-out) */
+route('POST', '/api/me/push', ({ auth, body }) => {
+  const token = String(body.token || '');
+  if (!push.enabled) throw E(400, 'pushOff');
+  if (!/^[\w:.\-]{20,4096}$/.test(token)) throw E(400, 'invalid');
+  Q.ptSet.run(token, auth.user.id, body.lang === 'en' ? 'en' : 'ar', Date.now());
+  return { ok: true };
+});
+route('DELETE', '/api/me/push', ({ auth, url }) => {
+  const r = Q.ptDel.run.bind(Q.ptDel);
+  const token = url.searchParams.get('token') || '';
+  const row = token && db.prepare('SELECT user_id FROM push_tokens WHERE token = ?').get(token);
+  if (row && row.user_id === auth.user.id) r(token);
+  return { ok: true };
+});
 
 route('POST', '/api/setup', async ({ body, ip }) => {
   if (hasAdmin()) throw E(409, 'alreadySetup');
@@ -579,15 +661,19 @@ route('PUT', '/api/data/:store/:id', async ({ auth, body, params, ip }) => {
   if (!STORES.includes(params.store)) throw E(404, 'notFound');
   const id = decodeURIComponent(params.id);
   if (!id || id.length > 100) throw E(400, 'invalid');
+  const before = mem[params.store].get(id);
   const r = auth.user.role === 'admin' ? await adminPut(auth.user, params.store, id, body) : marketerPut(auth.user, params.store, id, body);
   audit(auth.user, 'put', params.store, id, ip);
+  if (auth.user.role === 'admin') pushForChange(params.store, before, mem[params.store].get(id));
   return { record: r, rev };
 });
 
 route('DELETE', '/api/data/:store/:id', ({ auth, params, ip }) => {
   if (!STORES.includes(params.store)) throw E(404, 'notFound');
+  const before = mem[params.store].get(decodeURIComponent(params.id));
   removeRecord(auth.user, params.store, decodeURIComponent(params.id));
   audit(auth.user, 'delete', params.store, params.id, ip);
+  if (auth.user.role === 'admin' && before) pushForChange(params.store, before, null);
   return { ok: true, rev };
 });
 
@@ -596,8 +682,11 @@ route('PUT', '/api/meta', ({ auth, body, ip }) => {
   const { nextOrderNo, rev: _r, id, ...m } = body;
   if (m.saleRules) m.saleRules = { minAmount: Math.max(0, +m.saleRules.minAmount || 0), maxAmount: Math.max(0, +m.saleRules.maxAmount || 0), maxDays: Math.min(90, Math.max(1, +m.saleRules.maxDays || 7)), dailyLimit: Math.max(0, +m.saleRules.dailyLimit || 0), requireReceipt: m.saleRules.requireReceipt !== false };
   if ('receiptAccounts' in m) m.receiptAccounts = str(m.receiptAccounts, 500);
+  const rulesBefore = JSON.stringify(meta.saleRules || {});
   inTx(() => { meta = Object.assign(meta, m, { id: 'settings' }); saveMeta(); });
   audit(auth.user, 'meta', null, null, ip);
+  if (push.enabled && JSON.stringify(meta.saleRules || {}) !== rulesBefore)
+    for (const u of mem.users.values()) if (u.role === 'marketer' && u.status === 'active') notifyUser(u.id, 'rules', {}, '#/mysales');
   return { meta, rev };
 });
 
@@ -654,6 +743,7 @@ route('POST', '/api/receipts/:id/read', async ({ auth, params, ip }) => {
   if (o) {
     const cmp = ReceiptCore.compare(extracted, { transferRef: o.transferRef, payBank: o.payBank, amount: o.total, transferAt: o.transferAt || o.createdAt }, { accounts: meta.receiptAccounts, refTaken: (ref, bank) => refTaken(ref, bank, o.id) });
     order = inTx(() => writeRec('orders', { ...o, receiptData: extracted, receiptCheck: cmp.status, receiptChecks: cmp.checks, receiptAiError: '', updatedAt: nowISO() }));
+    pushForChange('orders', o, order);
   }
   audit(auth.user, 'receiptRead', 'receipts', params.id, ip);
   return { extracted, order, rev };
@@ -768,6 +858,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 ensureSetupCode();
+console.log(push.enabled ? `Push notifications: on (Firebase project ${push.clientConfig.projectId})` : 'Push notifications: off (set FCM_SERVICE_ACCOUNT and FCM_GOOGLE_SERVICES to enable)');
 server.listen(PORT, HOST, () => console.log(`Marketing Pro server ${VERSION} on http://${HOST}:${PORT}  (data: ${DATA_DIR})`));
 const shutdown = () => { server.close(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

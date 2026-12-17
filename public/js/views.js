@@ -407,7 +407,7 @@ VIEWS.settings = () => {
       </div>
       <div class="card" style="margin-top:14px"><div class="small muted">${ic('database')} ${t('dbStats', { u: fmtNum(S.data.users.length), c: fmtNum(S.data.coupons.length), o: fmtNum(S.data.orders.length), cu: fmtNum(S.data.customers.length) })}</div></div>` : ''}
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
-      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v3.1.0</p>`,
+      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.1.0' : '3.2.1'}</p>`,
     mount() {
       $('#autoLock').onchange = e => { S.prefs.autoLock = +e.target.value; savePrefs(); toast(t('saved')); };
       const bf = $('#bizForm');
@@ -562,9 +562,9 @@ function formSheet(title, body, onSubmit, { submitLabel, onMount, extraFoot = ''
 }
 
 ACTIONS.noop = () => {};
-ACTIONS.logout = () => logout();
+ACTIONS.logout = () => { Push.signOut(); logout(); };
 ACTIONS.toggleTheme = () => toggleTheme();
-ACTIONS.toggleLang = () => toggleLang();
+ACTIONS.toggleLang = () => { toggleLang(); if (Push.token) window.__onPushToken(Push.token); };
 ACTIONS.setTheme = v => { S.prefs.theme = v; savePrefs(); applyTheme(); rerender(true); };
 ACTIONS.setLang = v => { S.prefs.lang = v; savePrefs(); applyLang(); rerender(true); };
 ACTIONS.authMode = m => renderAuth(m);

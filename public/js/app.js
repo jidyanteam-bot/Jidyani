@@ -222,6 +222,7 @@ function login(u) {
   location.hash = '#/' + (u.role === 'admin' ? 'dashboard' : 'home');
   render();
   if (IS_MARKETER_APP && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
+  Push.setup();
 }
 function logout() { if (Remote.on) Remote.logout(); S.user = null; S.ui = {}; closeAllSheets(); history.replaceState(null, '', '#/'); renderAuth('login'); }
 
