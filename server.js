@@ -281,6 +281,7 @@ async function adminPut(user, store, id, body) {
     if (id === user.id && (rec.role !== 'admin' || rec.status !== 'active')) throw E(400, 'cannotDemoteSelf');
     const legacy = rec.password && rec.salt ? { salt: String(rec.salt), hash: String(rec.password) } : null;
     const plain = typeof body.newPassword === 'string' ? body.newPassword : null;
+    if (plain && DEMO_MODE) throw E(403, 'demoLocked');
     delete rec.password; delete rec.salt; delete rec.newPassword;
     if (!prev && !legacy && !plain) throw E(400, 'passwordRequired');
     if (plain && plain.length < MIN_PW) throw E(400, 'passwordShort');
@@ -565,7 +566,7 @@ const adminOnly = u => { if (u.role !== 'admin') throw E(403, 'noPermission'); }
 const routes = [];
 const route = (method, pattern, handler, opts = {}) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, opts });
 
-route('GET', '/api/status', () => ({ app: 'marketing-pro', version: VERSION, hasAdmin: hasAdmin(), receiptAI: RECEIPT_AI, push: push.clientConfig, ...publicMeta() }), { public: true });
+route('GET', '/api/status', () => ({ app: 'marketing-pro', version: VERSION, hasAdmin: hasAdmin(), receiptAI: RECEIPT_AI, push: push.clientConfig, demoServer: DEMO_MODE, ...publicMeta() }), { public: true });
 
 /* this device wants push notifications for the signed-in marketer (kept after the session ends, removed on sign-out) */
 route('POST', '/api/me/push', ({ auth, body }) => {
@@ -787,6 +788,7 @@ route('POST', '/api/sales', ({ auth, body, ip }) => {
 });
 
 route('POST', '/api/me/password', async ({ auth, body, ip }) => {
+  if (DEMO_MODE) throw E(403, 'demoLocked');
   if (!await verifyPassword(auth.user.id, String(body.current || ''))) throw E(400, 'wrongPassword');
   if (String(body.next || '').length < MIN_PW) throw E(400, 'passwordShort');
   await setPassword(auth.user.id, String(body.next));
@@ -857,8 +859,29 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-ensureSetupCode();
-console.log(push.enabled ? `Push notifications: on (Firebase project ${push.clientConfig.projectId})` : 'Push notifications: off (set FCM_SERVICE_ACCOUNT and FCM_GOOGLE_SERVICES to enable)');
-server.listen(PORT, HOST, () => console.log(`Marketing Pro server ${VERSION} on http://${HOST}:${PORT}  (data: ${DATA_DIR})`));
+/* ---------------- Demo server (DEMO_MODE=1) ----------------
+   An empty database is filled with a sample company, so the server can be
+   tried at once without a setup code. On hosts without a persistent disk
+   (e.g. Render's free plan) it simply starts fresh after every restart. */
+const DEMO_MODE = /^(1|true|yes)$/i.test(process.env.DEMO_MODE || '');
+async function seedDemoServer() {
+  if (!DEMO_MODE || hasAdmin()) return;
+  const j = JSON.parse(fs.readFileSync(path.join(__dirname, 'lib', 'demo-data.json'), 'utf8'));
+  const shift = Date.now() - Date.parse(j.exportedAt), days = Math.round(shift / 864e5) * 864e5;
+  const move = v => typeof v !== 'string' ? v
+    : /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) ? new Date(Date.parse(v) + shift).toISOString()
+    : /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(Date.parse(v) + days).toISOString().slice(0, 10) : v;
+  for (const s of Object.keys(j.data)) for (const r of j.data[s]) for (const k of Object.keys(r)) r[k] = move(r[k]);
+  const m = Object.assign(j.data.meta[0], { demo: true });
+  await applyBulk({ id: 'setup', role: 'admin' }, { clear: STORES, put: j.data, meta: m });
+  console.log('Demo mode: sample company loaded. Admin: admin / admin123 · marketers: sara_ahmed, mo_ali / 123456');
+}
+
+(async () => {
+  try { await seedDemoServer(); } catch (e) { console.error('Demo data could not be loaded:', e); }
+  ensureSetupCode();
+  console.log(push.enabled ? `Push notifications: on (Firebase project ${push.clientConfig.projectId})` : 'Push notifications: off (set FCM_SERVICE_ACCOUNT and FCM_GOOGLE_SERVICES to enable)');
+  server.listen(PORT, HOST, () => console.log(`Marketing Pro server ${VERSION} on http://${HOST}:${PORT}  (data: ${DATA_DIR})${DEMO_MODE ? '  [DEMO]' : ''}`));
+})();
 const shutdown = () => { server.close(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

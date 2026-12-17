@@ -408,7 +408,7 @@ VIEWS.settings = () => {
       </div>
       <div class="card" style="margin-top:14px"><div class="small muted">${ic('database')} ${t('dbStats', { u: fmtNum(S.data.users.length), c: fmtNum(S.data.coupons.length), o: fmtNum(S.data.orders.length), cu: fmtNum(S.data.customers.length) })}</div></div>` : ''}
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
-      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.2.0' : '3.2.2'}</p>`,
+      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.2.1' : '3.2.3'}</p>`,
     mount() {
       $('#autoLock').onchange = e => { S.prefs.autoLock = +e.target.value; savePrefs(); toast(t('saved')); };
       const bf = $('#bizForm');

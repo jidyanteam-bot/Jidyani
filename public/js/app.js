@@ -137,7 +137,7 @@ function renderAuth(mode) {
         ${IS_MARKETER_APP && Offline.accounts().length ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-offline>${ic('globe')}${t('offlineLogin')}</button>` : ''}
       </form>
       ${S.meta.allowSignup ? `<div class="switch-link">${t('noAccount')} <button data-act="authMode" data-id="register">${t('registerMarketer')}</button></div>` : ''}
-      ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${t('demoCreds')}</div>` : ''}`;
+      ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${Remote.on && Remote.info && Remote.info.demoServer && !IS_MARKETER_APP ? t('demoAdminCreds') + '<br>' : ''}${t('demoCreds')}</div>` : ''}`;
   } else {
     html = `<h2>${t('joinAsMarketer')}</h2><p class="muted" style="margin:0 0 20px">${t('registerHint')}</p>
       <form id="authForm" autocomplete="off">
@@ -279,8 +279,10 @@ function uniqueCode(base) {
     if (IS_MARKETER_APP && !Remote.on) { hideSplash(); return renderConnect(); }
     if (Remote.on) {
       Object.assign(DB, RemoteDB);
-      try { await Remote.refreshInfo(); }
+      const slow = setTimeout(() => { const sp = $('#splash'); if (sp) sp.insertAdjacentHTML('beforeend', `<p class="small muted" style="position:absolute;bottom:18%;width:100%;text-align:center;padding:0 24px">${t('wakingServer')}</p>`); }, 5000);
+      try { await Remote.refreshInfo(60000); clearTimeout(slow); }
       catch (e) {
+        clearTimeout(slow);
         hideSplash();
         const acc = IS_MARKETER_APP ? Offline.accounts() : [];
         if (!acc.length) return renderOffline();

@@ -9,7 +9,7 @@ const I18N = {
     welcomeSetup: 'إعداد النظام', setupHint: 'أنشئ حساب المدير لبدء إدارة المسوقين وأكواد الخصم.', companyName: 'اسم المتجر / الشركة', companyPh: 'مثال: متجر النخبة',
     fullName: 'الاسم الكامل', username: 'اسم المستخدم', password: 'كلمة المرور', currency: 'العملة', loadDemo: 'تحميل بيانات تجريبية', loadDemoHint: '10 مسوقين، أكواد، حملات وطلبات سنة كاملة لتجربة النظام', startNow: 'ابدأ الآن',
     welcomeBack: 'مرحباً بعودتك', loginHint: 'سجّل الدخول بحساب المدير أو حساب المسوق', login: 'تسجيل الدخول', noAccount: 'مسوق أو صانع محتوى؟', registerMarketer: 'سجّل الآن',
-    demoCreds: 'حسابات تجريبية للمسوقين: sara_ahmed أو mo_ali — كلمة المرور 123456', joinAsMarketer: 'انضم كمسوق', registerHint: 'سجّل باسم المستخدم الخاص بك وسيتم إنشاء كود خصم باسمك تلقائياً.',
+    demoCreds: 'حسابات تجريبية للمسوقين: sara_ahmed أو mo_ali — كلمة المرور 123456', demoAdminCreds: 'حساب المدير التجريبي: admin — كلمة المرور admin123', demoLocked: 'تغيير كلمات المرور معطّل في الخادم التجريبي', wakingServer: 'جارٍ الاتصال بالخادم… إذا كان نائماً قد يستغرق تشغيله دقيقة', joinAsMarketer: 'انضم كمسوق', registerHint: 'سجّل باسم المستخدم الخاص بك وسيتم إنشاء كود خصم باسمك تلقائياً.',
     usernameHint: 'أحرف إنجليزية وأرقام فقط (3-20) — سيُستخدم لتوليد كودك', createAccount: 'إنشاء الحساب', haveAccount: 'لديك حساب؟', badLogin: 'اسم المستخدم أو كلمة المرور غير صحيحة', accountSuspended: 'هذا الحساب موقوف، تواصل مع الإدارة',
     usernameTaken: 'اسم المستخدم مستخدم مسبقاً', accountCreated: 'تم إنشاء حسابك وكود الخصم الخاص بك 🎉', logout: 'تسجيل الخروج',
     // general
@@ -139,7 +139,7 @@ const I18N = {
     welcomeSetup: 'System setup', setupHint: 'Create the admin account to start managing marketers and discount codes.', companyName: 'Store / company name', companyPh: 'e.g. Elite Store',
     fullName: 'Full name', username: 'Username', password: 'Password', currency: 'Currency', loadDemo: 'Load demo data', loadDemoHint: '10 marketers, codes, campaigns and a full year of orders to explore', startNow: 'Get started',
     welcomeBack: 'Welcome back', loginHint: 'Sign in with an admin or marketer account', login: 'Sign in', noAccount: 'Marketer or content creator?', registerMarketer: 'Register now',
-    demoCreds: 'Demo marketer accounts: sara_ahmed or mo_ali — password 123456', joinAsMarketer: 'Join as a marketer', registerHint: 'Register with your username and a personal discount code will be created for you automatically.',
+    demoCreds: 'Demo marketer accounts: sara_ahmed or mo_ali — password 123456', demoAdminCreds: 'Demo admin account: admin — password admin123', demoLocked: 'Changing passwords is disabled on the demo server', wakingServer: 'Connecting to the server… if it was asleep it can take a minute to start', joinAsMarketer: 'Join as a marketer', registerHint: 'Register with your username and a personal discount code will be created for you automatically.',
     usernameHint: 'Latin letters & digits only (3-20) — used to generate your code', createAccount: 'Create account', haveAccount: 'Have an account?', badLogin: 'Wrong username or password', accountSuspended: 'This account is suspended, contact the admin',
     usernameTaken: 'Username already taken', accountCreated: 'Your account and discount code were created 🎉', logout: 'Sign out',
     hello: 'Hi', all: 'All', save: 'Save', saved: 'Saved', cancel: 'Cancel', yes: 'Yes', confirm: 'Confirm', edit: 'Edit', delete: 'Delete', deleted: 'Deleted', copy: 'Copy', copied: 'Copied', share: 'Share',

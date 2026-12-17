@@ -49,8 +49,8 @@ const Remote = {
     if (j.app !== 'marketing-pro') throw Object.assign(new Error('notServer'), { code: 'notServer' });
     return { url, info: j };
   },
-  async refreshInfo() {
-    this.info = await this.call('GET', '/api/status', undefined, { auth: false });
+  async refreshInfo(timeout) {
+    this.info = await this.call('GET', '/api/status', undefined, { auth: false, timeout });
     Object.assign(S.meta, { company: this.info.company, currency: this.info.currency, allowSignup: this.info.allowSignup, demo: this.info.demo });
     return this.info;
   },
