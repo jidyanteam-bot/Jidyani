@@ -358,6 +358,7 @@ VIEWS.settings = () => {
           <select class="input" id="autoLock">${[[0, 'lockOnClose'], [1, 'lock1'], [5, 'lock5'], [15, 'lock15']].map(([v, k]) => opt(v, t(k), +S.prefs.autoLock === v)).join('')}</select>
           <div class="hint">${t('autoLockHint')}</div></div>
       </div>
+      ${offlineSettingHTML()}
       <div class="section-title"><span>${t('account')}</span></div>
       <div class="list">
         ${item('editProfile', 'user', t('editProfile'), esc(S.user.name) + ' · @' + esc(S.user.username))}
@@ -407,7 +408,7 @@ VIEWS.settings = () => {
       </div>
       <div class="card" style="margin-top:14px"><div class="small muted">${ic('database')} ${t('dbStats', { u: fmtNum(S.data.users.length), c: fmtNum(S.data.coupons.length), o: fmtNum(S.data.orders.length), cu: fmtNum(S.data.customers.length) })}</div></div>` : ''}
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
-      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.1.0' : '3.2.1'}</p>`,
+      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.2.0' : '3.2.2'}</p>`,
     mount() {
       $('#autoLock').onchange = e => { S.prefs.autoLock = +e.target.value; savePrefs(); toast(t('saved')); };
       const bf = $('#bizForm');
@@ -522,7 +523,7 @@ VIEWS.mysales = () => {
     title: t('nav_mysales'), fab: can('recordSales') ? 'addOrder' : null,
     html: `${chips('msFilter', ['all', 'completed', 'pending', 'rejected', 'refunded'], v => v === 'all' ? t('all') : t('st_' + v), 'all')}
       <div class="small muted" style="margin:0 2px 10px">${t('mySalesHint')}</div>
-      ${can('recordSales') ? `<button class="btn primary block" style="margin-bottom:12px" data-act="addOrder">${ic('plus')}${t('recordSale')}</button>` : `<div class="card" style="margin-bottom:12px">${ic('lock')} ${t('noRecordPerm')}</div>`}
+      ${can('recordSales') && Offline.active ? `<div class="card small muted" style="margin-bottom:12px">${ic('globe')} ${t('offlineMode')}</div>` : can('recordSales') ? `<button class="btn primary block" style="margin-bottom:12px" data-act="addOrder">${ic('plus')}${t('recordSale')}</button>` : `<div class="card" style="margin-bottom:12px">${ic('lock')} ${t('noRecordPerm')}</div>`}
       <div id="list">${limited('ms', arr, o => orderRow(o, true), 'cart')}</div>`
   };
 };

@@ -12,6 +12,7 @@ const Remote = {
   host() { try { return new URL(this.url).host; } catch (e) { return this.url; } },
 
   async call(method, path, body, { auth = true, timeout = 25000, base } = {}) {
+    if (auth && typeof Offline !== 'undefined' && Offline.active) throw Object.assign(new Error('offlineMode'), { code: 'offlineMode' });
     const ctrl = new AbortController(), tm = setTimeout(() => ctrl.abort(), timeout);
     let res;
     try {

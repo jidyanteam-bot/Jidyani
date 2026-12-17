@@ -60,7 +60,7 @@ function render() {
   $('#title').textContent = v.title || t('nav_' + name);
   $('#backBtn').classList.toggle('hidden', !v.back);
   $('#content').innerHTML = `<div class="view">${v.html || ''}</div>`;
-  $('#fabSlot').innerHTML = v.fab ? `<button class="fab" data-act="${v.fab}">${ic('plus')}</button>` : '';
+  $('#fabSlot').innerHTML = v.fab && !Offline.active ? `<button class="fab" data-act="${v.fab}">${ic('plus')}</button>` : '';
   const activeTab = v.tab || name;
   $$('[data-r]').forEach(b => b.classList.toggle('active', b.dataset.r === activeTab));
   v.mount && v.mount($('#content'));
@@ -126,12 +126,15 @@ function renderAuth(mode) {
       </form>
       ${Remote.on ? '' : `<div class="card" style="margin-top:16px;display:flex;gap:12px;align-items:center"><span class="ico" style="width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:var(--primary-soft);color:var(--primary-text)">${ic('globe', '', true)}</span><div style="flex:1"><b>${t('joinCompany')}</b><div class="small muted">${t('joinCompanyHint')}</div></div><button class="btn sm primary" data-act="serverSheet">${t('connect')}</button></div>`}`;
   } else if (mode === 'login') {
+    const offAcc = IS_MARKETER_APP ? Offline.accounts() : [];
     html = `<h2>${t('welcomeBack')}</h2><p class="muted" style="margin:0 0 22px">${t('loginHint')}</p>
+      ${offAcc.length && !Remote.online ? `<div class="card" style="margin:0 0 16px;display:flex;gap:10px;align-items:center">${ic('globe', '', true)}<span class="small">${t('offlineAvail')}</span></div>` : ''}
       <form id="authForm" autocomplete="on">
-        <div class="field"><label>${t('username')}</label><input class="input ltr" name="username" required autocapitalize="off" autocomplete="username"></div>
+        <div class="field"><label>${t('username')}</label><input class="input ltr" name="username" required autocapitalize="off" autocomplete="username" value="${offAcc.length === 1 ? esc(offAcc[0].username) : ''}"></div>
         <div class="field"><label>${t('password')}</label><input class="input ltr" name="password" type="password" required autocomplete="current-password"></div>
         <div class="hint bad" id="authErr"></div>
         <button class="btn primary block" style="margin-top:8px">${t('login')}</button>
+        ${IS_MARKETER_APP && Offline.accounts().length ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-offline>${ic('globe')}${t('offlineLogin')}</button>` : ''}
       </form>
       ${S.meta.allowSignup ? `<div class="switch-link">${t('noAccount')} <button data-act="authMode" data-id="register">${t('registerMarketer')}</button></div>` : ''}
       ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${t('demoCreds')}</div>` : ''}`;
@@ -164,9 +167,12 @@ function renderAuth(mode) {
   }
   $('#app').innerHTML = `<div class="auth">${authTop()}${brandHTML()}${html}${serverChip()}</div>`;
   $('#bottomNav')?.remove();
+  const offBtn = $('#authForm [data-offline]');
+  if (offBtn) offBtn.onclick = () => { const fm = $('#authForm'); fm.dataset.offline = '1'; fm.requestSubmit(); };
   $('#authForm').onsubmit = async e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
+    if (e.target.dataset.offline) { f.offline = 1; delete e.target.dataset.offline; }
     const err = m => { const el = $('#authErr'); if (el) el.textContent = m; else toast(m, 'x'); };
     const btn = e.target.querySelector('button.primary'); if (btn) btn.disabled = true;
     try { await submitAuth(mode, f, err); } catch (ex) { err(errText(ex)); } finally { if (btn) btn.disabled = false; }
@@ -183,11 +189,20 @@ async function submitAuth(mode, f, err) {
         S.user = null;
         return login(u);
       }
-      if (mode === 'login') return login(await Remote.login(f.username.trim().toLowerCase(), f.password));
+      if (mode === 'login') {
+        const un = f.username.trim().toLowerCase();
+        if (f.offline) return Offline.login(un, f.password);
+        let u;
+        try { u = await Remote.login(un, f.password); }
+        catch (e) { if (e.code === 'offline' && Offline.has(un)) return Offline.login(un, f.password); throw e; }
+        if (u.role !== 'admin') await Offline.remember(un, f.password).catch(() => { });
+        return login(u);
+      }
       const code = normCode(f.code);
       if (!CODE_RE.test(code)) return err(t('codeRule'));
       const u = await Remote.register({ ...f, username: f.username.trim().toLowerCase(), code });
       toast(t('accountCreated'));
+      await Offline.remember(u.username, f.password).catch(() => { });
       return login(u);
     }
     if (mode === 'setup') {
@@ -224,7 +239,7 @@ function login(u) {
   if (IS_MARKETER_APP && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
   Push.setup();
 }
-function logout() { if (Remote.on) Remote.logout(); S.user = null; S.ui = {}; closeAllSheets(); history.replaceState(null, '', '#/'); renderAuth('login'); }
+function logout() { Offline.end(); if (Remote.on) Remote.logout(); S.user = null; S.ui = {}; closeAllSheets(); history.replaceState(null, '', '#/'); renderAuth('login'); }
 
 /* Creates a marketer + their personal coupon code derived from the username */
 async function createMarketer(f, withCoupon, discount, code) {
@@ -265,7 +280,16 @@ function uniqueCode(base) {
     if (Remote.on) {
       Object.assign(DB, RemoteDB);
       try { await Remote.refreshInfo(); }
-      catch (e) { hideSplash(); return renderOffline(); }
+      catch (e) {
+        hideSplash();
+        const acc = IS_MARKETER_APP ? Offline.accounts() : [];
+        if (!acc.length) return renderOffline();
+        Remote.info = { hasAdmin: true };
+        S.meta.company = acc[0].company || S.meta.company;
+        Remote.setOnline(false);
+        applyLang();
+        return renderAuth('login');
+      }
     } else {
       await DB.open();
       await loadAll();
