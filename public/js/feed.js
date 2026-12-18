@@ -8,6 +8,9 @@
    screen and the join link shared from the main app.
    ===================================================================== */
 const IS_MARKETER_APP = window.FLAVOR === 'marketer';
+const IS_SUPPLIER_APP = window.FLAVOR === 'supplier';
+/* the two companion apps work only against the company server */
+const IS_COMPANION = IS_MARKETER_APP || IS_SUPPLIER_APP;
 
 Object.assign(I18N.ar, {
   updates: 'التحديثات', noUpdates: 'لا توجد تحديثات بعد. ستظهر هنا قرارات الإدارة على طلباتك وأكوادك.', markAllRead: 'تعليم الكل كمقروء', latestUpdates: 'آخر التحديثات',
@@ -43,7 +46,15 @@ if (IS_MARKETER_APP) {
   for (const L of ['ar', 'en']) Object.assign(I18N[L], { appName: I18N[L].mApp, appTag: I18N[L].mTag });
   document.title = 'Marketer Pro';
 }
-const BRAND_ICON = IS_MARKETER_APP ? 'megaphone' : 'seal';
+if (IS_SUPPLIER_APP) {
+  for (const L of ['ar', 'en']) Object.assign(I18N[L], {
+    appName: L === 'ar' ? 'المورد برو' : 'Supplier Pro', appTag: L === 'ar' ? 'تطبيق الموردين المرتبط بالشركة' : 'The suppliers app linked to the company',
+    notifTitle: L === 'ar' ? 'المورد برو' : 'Supplier Pro', adminUseMain: L === 'ar' ? 'هذا التطبيق للموردين فقط. استخدم تطبيق «تسويق برو» أو «المسوق برو».' : 'This app is for suppliers only. Use Marketing Pro or Marketer Pro.',
+    noUpdates: L === 'ar' ? 'لا توجد تحديثات بعد. ستظهر هنا الطلبات والمبيعات وتنبيهات المخزون.' : 'No updates yet. Orders, sales and stock alerts will appear here.'
+  });
+  document.title = 'Supplier Pro';
+}
+const BRAND_ICON = IS_MARKETER_APP ? 'megaphone' : IS_SUPPLIER_APP ? 'package' : 'seal';
 
 /* ---------- Feed ---------- */
 const Feed = {
@@ -66,6 +77,7 @@ const Feed = {
   /* compares the data with what this marketer saw last time and records the differences */
   check() {
     if (!S.user || isAdmin()) return;
+    if (S.user.role === 'supplier') return SupplierFeed.check();
     const cur = this.snapshot(), prev = this.load('snap', null);
     this.store('snap', cur);
     if (!prev) return;
@@ -114,7 +126,7 @@ const Feed = {
 
 function feedItemHTML(x) {
   return `<button class="item${x.read ? '' : ' unread'}" data-act="feedOpen" data-id="${x.id}">
-    <div class="avatar" style="background:${/rejected|Off|Removed|permsOff|orderRemoved/.test(x.k) ? 'var(--danger)' : /approved|payout|newOrder|permsOn|codeOn/.test(x.k) ? 'var(--accent)' : 'var(--primary)'}">${ic(x.ic || 'info')}</div>
+    <div class="avatar" style="background:${/rejected|Off|Removed|permsOff|orderRemoved|sOut/.test(x.k) ? 'var(--danger)' : /sLow|sNew/.test(x.k) ? 'var(--warn)' : /approved|payout|newOrder|permsOn|codeOn|sSold|sOn/.test(x.k) ? 'var(--accent)' : 'var(--primary)'}">${ic(x.ic || 'info')}</div>
     <div class="body"><div class="t" style="white-space:normal">${esc(t(x.k, x.p))}</div><div class="s">${fmtDateTime(x.ts)}</div></div></button>`;
 }
 /* card on the marketer's home screen */
@@ -142,7 +154,8 @@ ACTIONS.feedOpen = id => {
   x.read = true; Feed.store('feed', all); paintBell();
   closeAllSheets();
   const go = x.go || '';
-  if (go.startsWith('order:')) { const oid = go.slice(6); if (byId('orders', oid)) setTimeout(() => ACTIONS.mySaleSheet(oid), 250); else location.hash = '#/mysales'; }
+  if (go.startsWith('product:')) { const pid = go.slice(8); if (byId('products', pid)) setTimeout(() => ACTIONS.productSheet(pid), 250); else location.hash = '#/sproducts'; }
+  else if (go.startsWith('order:')) { const oid = go.slice(6); if (byId('orders', oid)) setTimeout(() => ACTIONS.mySaleSheet(oid), 250); else location.hash = '#/mysales'; }
   else if (go) location.hash = go;
 };
 
@@ -152,8 +165,8 @@ const Push = {
   /* after sign-in: hand the server's Firebase settings to Android and register this device */
   setup() {
     this.active = false;
-    const cfg = Remote.on && Remote.info && Remote.info.push;
-    if (!IS_MARKETER_APP || !cfg || !Native || !window.AndroidBridge.pushConfigure) return;
+    const cfg = Remote.on && Remote.info && (IS_SUPPLIER_APP ? (Remote.info.pushApps || {}).supplier : Remote.info.push);
+    if (!IS_COMPANION || !cfg || !Native || !window.AndroidBridge.pushConfigure) return;
     try {
       const r = AndroidBridge.pushConfigure(JSON.stringify(cfg));
       if (r === 'ok') AndroidBridge.requestPushToken();

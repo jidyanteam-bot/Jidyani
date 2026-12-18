@@ -126,7 +126,7 @@ const Remote = {
   async tick() {
     if (!this.token) return;
     // in the background only the marketer app keeps checking (every minute) so it can notify
-    if (document.hidden && (!IS_MARKETER_APP || Date.now() - (this.lastTick || 0) < 55000)) return;
+    if (document.hidden && (!IS_COMPANION || Date.now() - (this.lastTick || 0) < 55000)) return;
     this.lastTick = Date.now();
     try {
       const changed = await this.pull(false);

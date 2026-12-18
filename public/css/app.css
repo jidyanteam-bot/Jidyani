@@ -438,3 +438,19 @@ html.is-offline body::after{content:attr(data-off);position:fixed;top:calc(env(s
 .bell .badge[hidden]{display:none}
 .item.unread{background:var(--primary-soft)}
 .item.unread .t{font-weight:600}
+
+/* ---------- Products & stock ---------- */
+.pthumb{width:52px;height:52px;flex:0 0 52px;border-radius:14px;background:var(--primary-soft);color:var(--primary-text);display:grid;place-items:center;overflow:hidden}
+.pthumb img{width:100%;height:100%;object-fit:cover}
+.pthumb .i{width:26px;height:26px}
+.pthumb.lg{width:84px;height:84px;flex-basis:84px}
+.item.prow .body{min-width:0}
+.sbar{position:relative;height:6px;border-radius:99px;background:var(--surface-3);margin-top:7px;overflow:visible}
+.sbar i{position:absolute;inset-block:0;inset-inline-start:0;border-radius:99px;transition:width .4s}
+.sbar b{position:absolute;top:-3px;width:2px;height:12px;border-radius:2px;background:var(--text);opacity:.45}
+.pgal{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x mandatory}
+.pgal-item{position:relative;flex:0 0 auto;scroll-snap-align:start}
+.pgal-item img{width:150px;height:150px;object-fit:cover;border-radius:16px;display:block;background:var(--surface-2);cursor:zoom-in}
+.pgal-item .icon-btn{position:absolute;top:6px;inset-inline-end:6px;width:32px;height:32px;background:rgba(0,0,0,.55);color:#fff}
+.pgal-add{flex:0 0 150px;height:150px;border:2px dashed var(--border);border-radius:16px;display:grid;place-content:center;justify-items:center;gap:6px;color:var(--muted);cursor:pointer;font-size:13px}
+.pgal-add .i{width:30px;height:30px}

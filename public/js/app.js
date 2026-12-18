@@ -2,18 +2,24 @@
 /* ================= Shell, router, auth, boot ================= */
 const NAV = {
   admin: {
-    bottom: [['dashboard', 'home'], ['marketers', 'users'], ['orders', 'cart'], ['ai', 'ai'], ['more', 'grid']],
-    side: [['dashboard', 'home'], ['marketers', 'users'], ['coupons', 'ticket'], ['orders', 'cart'], ['customers', 'user'], ['campaigns', 'megaphone'], ['payouts', 'wallet'], ['reports', 'chart'], ['ai', 'ai'], ['settings', 'settings']]
+    bottom: [['dashboard', 'home'], ['marketers', 'users'], ['orders', 'cart'], ['products', 'package'], ['more', 'grid']],
+    side: [['dashboard', 'home'], ['marketers', 'users'], ['coupons', 'ticket'], ['orders', 'cart'], ['products', 'package'], ['suppliers', 'truck'], ['customers', 'user'], ['campaigns', 'megaphone'], ['payouts', 'wallet'], ['reports', 'chart'], ['ai', 'ai'], ['settings', 'settings']]
   },
   marketer: {
-    bottom: [['home', 'home'], ['mycodes', 'ticket'], ['mysales', 'cart'], ['earnings', 'wallet'], ['more', 'grid']],
-    side: [['home', 'home'], ['mycodes', 'ticket'], ['mysales', 'cart'], ['earnings', 'wallet'], ['reports', 'chart', 'viewReports'], ['ai', 'ai', 'aiInsights'], ['settings', 'settings']]
+    bottom: [['home', 'home'], ['catalog', 'package'], ['mysales', 'cart'], ['earnings', 'wallet'], ['more', 'grid']],
+    side: [['home', 'home'], ['catalog', 'package'], ['mycodes', 'ticket'], ['mysales', 'cart'], ['earnings', 'wallet'], ['reports', 'chart', 'viewReports'], ['ai', 'ai', 'aiInsights'], ['settings', 'settings']]
+  },
+  supplier: {
+    bottom: [['shome', 'home'], ['sproducts', 'package'], ['ssales', 'cart'], ['more', 'grid']],
+    side: [['shome', 'home'], ['sproducts', 'package'], ['ssales', 'cart'], ['settings', 'settings']]
   }
 };
 const ROUTES = {
-  admin: ['dashboard', 'marketers', 'marketer', 'coupons', 'orders', 'customers', 'campaigns', 'payouts', 'reports', 'ai', 'settings', 'more'],
-  marketer: ['home', 'mycodes', 'mysales', 'earnings', 'reports', 'ai', 'settings', 'more']
+  admin: ['dashboard', 'marketers', 'marketer', 'coupons', 'orders', 'products', 'suppliers', 'customers', 'campaigns', 'payouts', 'reports', 'ai', 'settings', 'more'],
+  marketer: ['home', 'catalog', 'mycodes', 'mysales', 'earnings', 'reports', 'ai', 'settings', 'more'],
+  supplier: ['shome', 'sproducts', 'ssales', 'settings', 'more']
 };
+const homeRoute = () => S.user.role === 'admin' ? 'dashboard' : S.user.role === 'supplier' ? 'shome' : 'home';
 let shellBuilt = false, lastRoute = '';
 
 function parseHash() { const p = location.hash.replace(/^#\/?/, '').split('/'); return [p[0] || '', decodeURIComponent(p[1] || '')]; }
@@ -52,7 +58,7 @@ function render() {
   if (!shellBuilt) buildShell();
   let [name, param] = parseHash();
   const role = S.user.role;
-  if (!ROUTES[role].includes(name) || (name === 'reports' && !can('viewReports')) || (name === 'ai' && !can('aiInsights'))) { name = role === 'admin' ? 'dashboard' : 'home'; history.replaceState(null, '', '#/' + name); }
+  if (!ROUTES[role].includes(name) || (name === 'reports' && !can('viewReports')) || (name === 'ai' && !can('aiInsights'))) { name = homeRoute(); history.replaceState(null, '', '#/' + name); }
   destroyCharts();
   const v = VIEWS[name](param) || {};
   const routeKey = name + '/' + param;
@@ -85,7 +91,7 @@ window.__onBack = function () {
   if (S.sheets.length) { S.sheets[S.sheets.length - 1].close(); return true; }
   if (!S.user) return false;
   const [name] = parseHash();
-  const home = isAdmin() ? 'dashboard' : 'home';
+  const home = homeRoute();
   if (name && name !== home) { if (history.length > 1) history.back(); else go('#/' + home); return true; }
   return false;
 };
@@ -104,7 +110,7 @@ function renderAuth(mode) {
   mode = !hasAdmin ? 'setup' : (mode || S.ui.authMode || 'login');
   S.ui.authMode = mode;
   let html = '';
-  if (IS_MARKETER_APP && mode === 'setup') {
+  if (IS_COMPANION && mode === 'setup') {
     html = `<div class="empty">${ic('clock', '', true)}<p>${t('notSetUp')}</p></div><button class="btn primary block" data-act="retryServer">${ic('refresh')}${t('retry')}</button>`;
     $('#app').innerHTML = `<div class="auth">${authTop()}${brandHTML()}${html}${serverChip()}</div>`;
     return;
@@ -136,8 +142,8 @@ function renderAuth(mode) {
         <button class="btn primary block" style="margin-top:8px">${t('login')}</button>
         ${IS_MARKETER_APP && Offline.accounts().length ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-offline>${ic('globe')}${t('offlineLogin')}</button>` : ''}
       </form>
-      ${S.meta.allowSignup ? `<div class="switch-link">${t('noAccount')} <button data-act="authMode" data-id="register">${t('registerMarketer')}</button></div>` : ''}
-      ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${Remote.on && Remote.info && Remote.info.demoServer && !IS_MARKETER_APP ? t('demoAdminCreds') + '<br>' : ''}${t('demoCreds')}</div>` : ''}`;
+      ${S.meta.allowSignup && !IS_SUPPLIER_APP ? `<div class="switch-link">${t('noAccount')} <button data-act="authMode" data-id="register">${t('registerMarketer')}</button></div>` : ''}
+      ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${Remote.on && Remote.info && Remote.info.demoServer && !IS_COMPANION ? t('demoAdminCreds') + '<br>' : ''}${IS_SUPPLIER_APP ? t('supDemoCreds') : t('demoCreds') + (IS_MARKETER_APP ? '' : '<br>' + t('supDemoCreds'))}</div>` : ''}`;
   } else {
     html = `<h2>${t('joinAsMarketer')}</h2><p class="muted" style="margin:0 0 20px">${t('registerHint')}</p>
       <form id="authForm" autocomplete="off">
@@ -230,13 +236,13 @@ async function submitAuth(mode, f, err) {
     }
 }
 function login(u) {
-  if (IS_MARKETER_APP && u.role === 'admin') { if (Remote.on) Remote.logout(); toast(t('adminUseMain'), 'lock'); return renderAuth('login'); }
+  if ((IS_MARKETER_APP && u.role !== 'marketer') || (IS_SUPPLIER_APP && u.role !== 'supplier')) { if (Remote.on) Remote.logout(); toast(t('adminUseMain'), 'lock'); return renderAuth('login'); }
   S.user = u; // kept in memory only — closing the app signs the user out
   shellBuilt = false;
   Feed.check();
-  location.hash = '#/' + (u.role === 'admin' ? 'dashboard' : 'home');
+  location.hash = '#/' + (u.role === 'admin' ? 'dashboard' : u.role === 'supplier' ? 'shome' : 'home');
   render();
-  if (IS_MARKETER_APP && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
+  if (IS_COMPANION && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
   Push.setup();
   if (IS_MARKETER_APP) Outbox.load().then(() => { Outbox.paint(); Outbox.flush(); }).catch(() => { });
 }
@@ -271,13 +277,13 @@ function uniqueCode(base) {
 /* ================= Boot ================= */
 (async function boot() {
   applyLang(); applyTheme();
-  if (IS_MARKETER_APP) takeLaunchLink();
+  if (IS_COMPANION) takeLaunchLink();
   try {
     // served by the company server itself (web version)? use it automatically
     if (!Remote.on && !localStorage.getItem('mp_local') && /^https?:$/.test(location.protocol) && location.hostname !== 'appassets.androidplatform.net') {
       try { const r = await Remote.probe(location.origin); Remote.url = r.url; } catch (e) { }
     }
-    if (IS_MARKETER_APP && !Remote.on) { hideSplash(); return renderConnect(); }
+    if (IS_COMPANION && !Remote.on) { hideSplash(); return renderConnect(); }
     if (Remote.on) {
       Object.assign(DB, RemoteDB);
       const slow = setTimeout(() => { const sp = $('#splash'); if (sp) sp.insertAdjacentHTML('beforeend', `<p class="small muted" style="position:absolute;bottom:18%;width:100%;text-align:center;padding:0 24px">${t('wakingServer')}</p>`); }, 5000);
@@ -350,7 +356,7 @@ ACTIONS.serverSheet = () => {
     } catch (e) { errEl.textContent = e.code === 'offline' ? t('serverUnreachable') : errText(e); return false; }
   }, {
     submitLabel: t('connect'),
-    extraFoot: Remote.on && !IS_MARKETER_APP ? `<button class="btn ghost" data-act="useLocal">${t('useLocal')}</button>` : '',
+    extraFoot: Remote.on && !IS_COMPANION ? `<button class="btn ghost" data-act="useLocal">${t('useLocal')}</button>` : '',
     onMount(el, form) {
       const test = async () => {
         const p = el.querySelector('#probe');

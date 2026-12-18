@@ -104,6 +104,7 @@ VIEWS.dashboard = () => {
     html: `
       ${chips('dashPeriod', ['7d', '30d', 'month', '90d', '12m'], periodLabel, '30d')}
       ${(() => { const n = S.data.orders.filter(o => o.status === 'pending' && o.transferRef); return n.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--warn);display:flex;gap:12px;align-items:center;cursor:pointer" data-act="openReview"><span class="ico" style="width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:var(--warn-soft);color:var(--warn)">${ic('bank', '', true)}</span><div style="flex:1"><b>${t('reviewTitle', { n: fmtNum(n.length) })}</b><div class="small muted">${t('reviewSub', { v: fmtMoney(sum(n, 'total')) })}</div></div>${ic('chevron', 'flip')}</div>` : ''; })()}
+      ${stockAlertCard()}
       <div class="hero">
         <div class="lbl">${t('netSales')} · ${periodLabel(p)}</div>
         <div class="big num">${fmtMoney(cur.net)}</div>
@@ -323,13 +324,15 @@ VIEWS.payouts = () => {
 
 /* ================= More & Settings ================= */
 VIEWS.more = () => {
+  const role = S.user.role;
   const items = isAdmin()
-    ? [['coupons', 'ticket'], ['customers', 'user'], ['campaigns', 'megaphone'], ['payouts', 'wallet'], ['reports', 'chart'], ['settings', 'settings']]
-    : [['reports', 'chart', 'viewReports'], ['ai', 'ai', 'aiInsights'], ['settings', 'settings']].filter(x => !x[2] || can(x[2]));
+    ? [['coupons', 'ticket'], ['suppliers', 'truck'], ['customers', 'user'], ['campaigns', 'megaphone'], ['payouts', 'wallet'], ['reports', 'chart'], ['ai', 'ai'], ['settings', 'settings']]
+    : role === 'supplier' ? [['sproducts', 'package'], ['ssales', 'cart'], ['settings', 'settings']]
+    : [['mycodes', 'ticket'], ['reports', 'chart', 'viewReports'], ['ai', 'ai', 'aiInsights'], ['settings', 'settings']].filter(x => !x[2] || can(x[2]));
   return {
     title: t('nav_more'),
-    html: `<div class="card"><div class="profile">${avatar(S.user, true)}<div><h2>${esc(S.user.name)}</h2><div class="muted num">@${esc(S.user.username)} · ${t(isAdmin() ? 'role_admin' : 'role_marketer')}</div></div></div></div>
-      ${isAdmin() ? '' : myPermsCard()}
+    html: `<div class="card"><div class="profile">${avatar(S.user, true)}<div><h2>${esc(S.user.name)}</h2><div class="muted num">@${esc(S.user.username)} · ${t('role_' + role)}${S.user.company ? ' · ' + esc(S.user.company) : ''}</div></div></div></div>
+      ${role === 'marketer' ? myPermsCard() : ''}
       <div class="more-grid" style="margin-top:14px">${items.map(([r, i]) => `<button data-go="#/${r}"><span class="ico">${ic(i, '', true)}</span>${t('nav_' + r)}</button>`).join('')}</div>
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>`
   };
@@ -408,7 +411,7 @@ VIEWS.settings = () => {
       </div>
       <div class="card" style="margin-top:14px"><div class="small muted">${ic('database')} ${t('dbStats', { u: fmtNum(S.data.users.length), c: fmtNum(S.data.coupons.length), o: fmtNum(S.data.orders.length), cu: fmtNum(S.data.customers.length) })}</div></div>` : ''}
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
-      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${window.FLAVOR === 'marketer' ? '1.3.0' : '3.2.4'}</p>`,
+      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${{ marketer: '1.4.0', supplier: '1.0.0' }[window.FLAVOR] || '3.3.0'}</p>`,
     mount() {
       $('#autoLock').onchange = e => { S.prefs.autoLock = +e.target.value; savePrefs(); toast(t('saved')); };
       const bf = $('#bizForm');
@@ -796,6 +799,8 @@ function orderForm(o) {
   formSheet(isNew ? t('newOrder') : t('editOrder') + ' #' + o.number, `
     ${fld(t('customer'), `<select class="input" name="customerId">${opt('', t('guest'), !o.customerId)}${opt('__new', '+ ' + t('newCustomer'), !admin)}${custs.map(c => opt(c.id, c.name + (c.phone ? ' · ' + c.phone : ''), c.id === o.customerId)).join('')}</select>`)}
     <div id="newCust" class="row2 hidden">${fld(t('name'), `<input class="input" name="cName">`)}${fld(t('phone'), `<input class="input ltr" name="cPhone" type="tel">`)}</div>
+    ${admin && Supply.products().length ? `<div class="row2">${fld(t('product'), `<select class="input" name="productId">${opt('', '—', !o.productId)}${[...Supply.products()].sort((a, b) => a.name.localeCompare(b.name)).map(p => opt(p.id, p.name + ' · ' + fmtMoney(+p.price || 0) + (Supply.stock(p).stockState === 'service' ? '' : ' · ' + t('availableN', { n: fmtNum(Supply.stock(p).available) })), p.id === o.productId)).join('')}</select>`)}
+      ${fld(t('qty'), `<input class="input ltr" name="qty" type="number" min="1" step="1" inputmode="numeric" value="${o.qty || 1}">`)}</div>` : ''}
     ${fld(t('items'), `<input class="input" name="items" value="${esc(o.items || '')}" placeholder="${t('itemsPh')}">`)}
     ${admin ? fld(t('discountCode'), `<input class="input code ltr" name="code" maxlength="7" value="${esc(codeOf(o.couponId))}" placeholder="${t('optional')}" autocapitalize="characters">`, '')
       : fld(t('discountCode'), `<select class="input code" name="code">${myCodes.map(c => opt(c.code, c.code)).join('')}</select>`, '')}
@@ -821,6 +826,12 @@ function orderForm(o) {
       const cu = byId('customers', customerId);
       if (cu && !cu.marketerId) { cu.marketerId = v.coupon.marketerId; await save('customers', cu); }
     }
+    // linked to a product: the stock must cover the quantity (the order's own quantity counts back)
+    const prod = f.productId ? byId('products', f.productId) : null, qty = Math.max(1, Math.floor(+f.qty || 1));
+    const st = admin ? f.status : 'pending';
+    if (prod && (st === 'pending' || st === 'completed') && !StockCore.canTake(Supply.stock(prod), qty, isNew ? null : { ...o })) { err.textContent = t('c_stock') + ' — ' + t('c_stockWhy', { n: fmtNum(Math.max(0, Supply.stock(prod).available || 0)) }); return false; }
+    if (prod) Object.assign(o, { productId: prod.id, qty, unitPrice: +o.unitPrice && o.productId === prod.id ? o.unitPrice : +prod.price || 0, supplierId: prod.supplierId || '' });
+    else { delete o.productId; delete o.qty; delete o.unitPrice; delete o.supplierId; }
     const calc = computeOrder(f.subtotal, v.coupon);
     if (isNew) { o.id = uid(); o.number = S.meta.nextOrderNo++; await saveMeta(); }
     Object.assign(o, { customerId, couponId: v.coupon?.id || '', marketerId: v.coupon?.marketerId || '', subtotal: round2(+f.subtotal), discount: calc.discount, total: calc.total, commission: calc.commission, commissionRate: calc.rate, status: admin ? f.status : 'pending', createdAt: new Date(f.createdAt).toISOString(), channel: f.channel, note: f.note, items: f.items, createdBy: o.createdBy || S.user.id, payBank: f.payBank || '', transferRef: normRef(f.transferRef) });
@@ -842,6 +853,12 @@ function orderForm(o) {
           <div class="tot"><span>${t('total')}</span><span class="num">${fmtMoney(c.total)}</span></div>`;
       };
       ['input', 'change'].forEach(ev => form.addEventListener(ev, upd));
+      if (form.productId) ['productId', 'qty'].forEach(n => form.elements[n].addEventListener('input', () => {
+        const p = byId('products', form.productId.value); if (!p) return;
+        const q = Math.max(1, Math.floor(+form.qty.value || 1));
+        if (+p.price > 0) form.subtotal.value = round2(p.price * q);
+        form.items.value = p.name + ' × ' + q; upd();
+      }));
       upd();
     }
   });
@@ -980,10 +997,15 @@ ACTIONS.editProfile = () => {
       ${fld(t('handle'), `<input class="input ltr" name="handle" value="${esc(u.handle || '')}">`)}
       <div class="form-sec">${ic('bank', '', true)}${t('secBank')}</div>
       <div class="row2">${fld(t('bankName'), `<select class="input" name="bankName">${opt('', '—', !u.bankName)}${BANKS.map(b => opt(b, t('bk_' + b), u.bankName === b)).join('')}</select>`)}${fld(t('accountName'), `<input class="input" name="accountName" value="${esc(u.accountName || '')}">`)}</div>
-      <div class="row2">${fld(t('accountNumber'), `<input class="input ltr" name="accountNumber" inputmode="numeric" value="${esc(u.accountNumber || '')}">`)}${fld('IBAN', `<input class="input ltr" name="iban" value="${esc(u.iban || '')}">`)}</div>` : ''}`,
+      <div class="row2">${fld(t('accountNumber'), `<input class="input ltr" name="accountNumber" inputmode="numeric" value="${esc(u.accountNumber || '')}">`)}${fld('IBAN', `<input class="input ltr" name="iban" value="${esc(u.iban || '')}">`)}</div>` : ''}
+    ${u.role === 'supplier' ? `
+      ${fld(t('supplierCompany'), `<input class="input" name="company" value="${esc(u.company || '')}">`)}
+      ${fld(t('businessType'), `<select class="input" name="businessType">${['goods', 'services', 'both'].map(b => opt(b, t('bt_' + b), u.businessType === b)).join('')}</select>`)}
+      <div class="row2">${fld(t('city'), `<input class="input" name="city" value="${esc(u.city || '')}">`)}${fld(t('address'), `<input class="input" name="address" value="${esc(u.address || '')}">`)}</div>` : ''}`,
     async f => {
       Object.assign(u, { name: f.name.trim(), phone: f.phone, email: f.email });
       if (u.role === 'marketer') Object.assign(u, { age: +f.age || '', gender: f.gender, nationalId: f.nationalId, whatsapp: f.whatsapp, city: f.city, address: f.address, platform: f.platform, followers: +f.followers || 0, handle: f.handle, bankName: f.bankName, accountName: f.accountName, accountNumber: f.accountNumber, iban: f.iban });
+      if (u.role === 'supplier') Object.assign(u, { company: f.company.trim(), businessType: f.businessType, city: f.city, address: f.address });
       await save('users', u); toast(t('saved')); rerender(true);
     });
 };
@@ -1061,6 +1083,9 @@ function saleForm() {
   if (!myCodes.length) { toast(t('noActiveCode'), 'info'); return; }
   const sec = (icon, label) => `<div class="form-sec">${ic(icon, '', true)}${label}</div>`;
   const rc = { state: 'none' };
+  // a catalog exists: the sale picks one of its products, otherwise the product name is typed
+  const catalog = Supply.sellable().sort((a, b) => a.name.localeCompare(b.name)), pre = S.ui.sellProductId || ''; delete S.ui.sellProductId;
+  const pLabel = p => { const st = Supply.stock(p); return p.name + ' · ' + fmtMoney(+p.price || 0) + (st.stockState === 'service' ? '' : ' · ' + (st.stockState === 'out' ? t('outOfStock') : t('availableN', { n: fmtNum(st.available) }))); };
   formSheet(t('recordSale'), `
     <div class="small muted" style="margin-bottom:8px">${t('recordSaleHint')}</div>
     ${sec('user', t('buyerInfo'))}
@@ -1068,7 +1093,9 @@ function saleForm() {
     ${fld(t('buyerAddress') + ' *', `<input class="input" name="buyerAddress" required placeholder="${t('buyerAddressPh')}">`)}
     ${fld(t('phone'), `<input class="input ltr" name="buyerPhone" type="tel" inputmode="tel" placeholder="${t('optional')}">`)}
     ${sec('storefront', t('purchaseInfo'))}
-    ${fld(t('productName') + ' *', `<input class="input" name="product" required placeholder="${t('itemsPh')}">`)}
+    ${catalog.length ? `<div class="row2">${fld(t('chooseProduct') + ' *', `<select class="input" name="productId" required>${opt('', t('chooseProduct'), !pre)}${catalog.map(p => `<option value="${p.id}" ${p.id === pre ? 'selected' : ''} ${Supply.stock(p).stockState === 'out' ? 'disabled' : ''}>${esc(pLabel(p))}</option>`).join('')}</select>`)}
+      ${fld(t('qty') + ' *', `<input class="input ltr" name="qty" type="number" min="1" step="1" required inputmode="numeric" value="1">`)}</div><div class="small muted" id="pInfo" style="margin:-6px 0 12px"></div>`
+      : fld(t('productName') + ' *', `<input class="input" name="product" required placeholder="${t('itemsPh')}">`)}
     <div class="row2">${fld(t('paidAmount') + ' *', `<input class="input ltr" name="amount" type="number" min="0" step="0.01" required inputmode="decimal">`)}
       ${fld(t('discountCode'), `<select class="input code" name="code">${myCodes.map(c => opt(c.code, c.code)).join('')}</select>`)}</div>
     ${sec('bank', t('transferInfo'))}
@@ -1093,7 +1120,7 @@ function saleForm() {
       let j;
       try { j = await Remote.call('POST', '/api/sales', { ...f, transferAt: at, receiptId: rc.receiptId || undefined, manualReview: !!f.manualReview }); }
       catch (e) { if (e.code === 'offline' && Outbox.ready()) return queue(); toast(errText(e), 'x'); return false; }
-      S.data.customers.push(j.customer); S.data.orders.push(j.order);
+      S.data.customers.push(j.customer); S.data.orders.push(j.order); if (j.order.productId) stockSync();
       toast(t('awaitApproval'), 'check'); render(); return;
     }
     const cu = await save('customers', { id: uid(), name: f.buyerName.trim().replace(/\s+/g, ' '), phone: f.buyerPhone || '', email: '', city: '', address: f.buyerAddress.trim(), marketerId: S.user.id, createdAt: at });
@@ -1102,7 +1129,8 @@ function saleForm() {
     Object.assign(o, {
       customerId: cu.id, couponId: r.coupon.id, marketerId: S.user.id, subtotal: r.calc.subtotal, discount: r.calc.discount, total: r.calc.total,
       commission: r.calc.commission, commissionRate: r.calc.rate, status: 'pending', createdAt: at, submittedAt: nowISO(), channel: 'online',
-      items: f.product.trim(), note: '', createdBy: S.user.id, source: 'marketer',
+      items: r.product ? r.product.name + ' × ' + r.qty : f.product.trim(), note: '', createdBy: S.user.id, source: 'marketer',
+      ...(r.product ? { productId: r.product.id, qty: r.qty, unitPrice: +r.product.price || 0, supplierId: r.product.supplierId || '' } : {}),
       buyerName: cu.name, buyerAddress: cu.address, payBank: f.payBank, transferRef: normRef(f.transferRef), transferAt: at
     });
     if (rc.state === 'ready') Object.assign(o, {
@@ -1143,7 +1171,16 @@ function saleForm() {
         btn.disabled = !r.ok;
       };
       ['input', 'change'].forEach(ev => form.addEventListener(ev, upd));
-      paint();
+      // product, quantity or code changed: the amount to pay follows price × quantity minus the discount
+      const fillAmount = () => {
+        const p = form.productId && byId('products', form.productId.value), info = el.querySelector('#pInfo');
+        if (info) info.innerHTML = p ? `${p.sku ? '<span class="ltr-inline">' + esc(p.sku) + '</span> · ' : ''}${fmtMoney(+p.price || 0)} ${t('pricePer')}${Supply.stock(p).stockState !== 'service' ? ' · ' + t('availableN', { n: fmtNum(Supply.stock(p).available) }) : ''}` : '';
+        if (!p || !(+p.price > 0)) return;
+        const q = Math.max(1, Math.floor(+form.qty.value || 1)), c = S.data.coupons.find(x => x.code === form.code.value && x.marketerId === S.user.id);
+        form.amount.value = computeOrder(round2(p.price * q), c).total; upd();
+      };
+      if (form.productId) ['productId', 'qty', 'code'].forEach(n => form.elements[n].addEventListener('input', fillAmount));
+      paint(); if (pre) fillAmount();
     }
   });
 }
@@ -1183,6 +1220,7 @@ ACTIONS.approveSale = async id => {
   if (!isAdmin()) return;
   const o = byId('orders', id); if (!o) return;
   if (o.transferRef && refUsed(o.transferRef, o.payBank, o.id)) { toast(t('c_refDup'), 'x'); return; }
+  if (o.productId) { const p = byId('products', o.productId); if (p && !StockCore.canTake(Supply.stock(p), StockCore.qtyOf(o), o)) return toast(t('c_stock') + ' ✗', 'x'); }
   if (o.source === 'marketer' && receiptEval(o).status !== 'match' && !await confirmDlg(t('receiptConfirm'))) return;
   Object.assign(o, { status: 'completed', verifiedBy: S.user.id, verifiedAt: nowISO(), rejectReason: '' });
   await save('orders', o); closeAllSheets(); toast(t('saleApproved')); render();

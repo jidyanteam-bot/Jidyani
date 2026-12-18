@@ -1,7 +1,7 @@
 /* IndexedDB data layer — all data stays on the device */
 const DB = (() => {
   const NAME = 'marketing_pro_db';
-  const VERSION = 1;
+  const VERSION = 2;
   const STORES = {
     users: ['username', 'role'],
     coupons: ['code', 'marketerId', 'campaignId'],
@@ -9,6 +9,8 @@ const DB = (() => {
     orders: ['marketerId', 'couponId', 'customerId', 'createdAt'],
     payouts: ['marketerId'],
     campaigns: [],
+    products: ['supplierId'],
+    stockMoves: ['productId'],
     meta: []
   };
   let db = null;

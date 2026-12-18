@@ -26,27 +26,42 @@
 </head>
 <body>
 <div class="card">
-  <div class="logo"><svg viewBox="0 0 256 256" fill="currentColor"><path d="M228.54,86.66l-176.06-54A16,16,0,0,0,32,48V192a16,16,0,0,0,16,16,16,16,0,0,0,4.52-.65L136,181.73V192a16,16,0,0,0,16,16h32a16,16,0,0,0,16-16v-29.9l28.54-8.75A16.09,16.09,0,0,0,240,138V102A16.09,16.09,0,0,0,228.54,86.66ZM184,192H152V176.82L184,167Zm40-54-.11,0L152,160.08V79.91L223.89,102l.11,0v36Z"/></svg></div>
-  <h1>المسوق برو</h1>
-  <p>دعوة للانضمام إلى فريق <span class="co" id="co">الشركة</span> كمسوّق.</p>
-  <a class="btn pri" id="open" href="#">افتح في تطبيق المسوق برو</a>
+  <div class="logo" id="logo"><svg viewBox="0 0 256 256" fill="currentColor"><path d="M228.54,86.66l-176.06-54A16,16,0,0,0,32,48V192a16,16,0,0,0,16,16,16,16,0,0,0,4.52-.65L136,181.73V192a16,16,0,0,0,16,16h32a16,16,0,0,0,16-16v-29.9l28.54-8.75A16.09,16.09,0,0,0,240,138V102A16.09,16.09,0,0,0,228.54,86.66ZM184,192H152V176.82L184,167Zm40-54-.11,0L152,160.08V79.91L223.89,102l.11,0v36Z"/></svg></div>
+  <h1 id="h">المسوق برو</h1>
+  <p><span id="lead">دعوة للانضمام إلى فريق</span> <span class="co" id="co">الشركة</span> <span id="as">كمسوّق.</span></p>
+  <a class="btn pri" id="open" href="#">افتح في تطبيق <span class="an">المسوق برو</span></a>
   <a class="btn sec" id="dl" href="downloads/MarketerPro.apk" download>تنزيل التطبيق (Android)</a>
   <ol>
     <li>نزّل التطبيق وثبّته (قد يطلب الهاتف السماح بالتثبيت من هذا المصدر).</li>
-    <li>ارجع لهذه الصفحة واضغط «افتح في تطبيق المسوق برو» ليرتبط بالشركة تلقائياً.</li>
+    <li>ارجع لهذه الصفحة واضغط «افتح في تطبيق <span class="an">المسوق برو</span>» ليرتبط بالشركة تلقائياً.</li>
     <li>أو أدخل هذا العنوان في التطبيق يدوياً:</li>
   </ol>
   <div class="url" id="url"></div>
-  <div class="en">Marketer Pro invite — install the app, then tap “Open” to link it to this company.</div>
+  <div class="en" id="en">Marketer Pro invite — install the app, then tap “Open” to link it to this company.</div>
 </div>
 <script>
   var origin = location.origin;
   document.getElementById('url').textContent = origin;
+  /* join.html → Marketer Pro, join.html?app=supplier → Supplier Pro */
+  var sup = /[?&]app=supplier\b/.test(location.search);
+  var A = sup ? { scheme: 'mpros', pkg: 'com.marketingpro.supplier', apk: 'SupplierPro.apk', name: 'المورد برو' } : { scheme: 'mpro', pkg: 'com.marketingpro.marketer', apk: 'MarketerPro.apk', name: 'المسوق برو' };
+  if (sup) {
+    document.title = 'المورد برو — Supplier Pro';
+    document.documentElement.style.setProperty('--brand', '#d97706');
+    document.getElementById('logo').style.background = 'linear-gradient(135deg,#b45309,#fbbf24)';
+    document.getElementById('logo').innerHTML = '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M223.68,66.15,135.68,18a15.88,15.88,0,0,0-15.36,0l-88,48.17a16,16,0,0,0-8.32,14v95.64a16,16,0,0,0,8.32,14l88,48.17a15.88,15.88,0,0,0,15.36,0l88-48.17a16,16,0,0,0,8.32-14V80.18A16,16,0,0,0,223.68,66.15ZM128,32l80.35,44L178.57,92.29l-80.35-44Zm0,88L47.65,76,81.56,57.43l80.35,44Zm88,55.85h0l-80,43.79V133.83l32-17.51V152a8,8,0,0,0,16,0V107.56l32-17.51v85.76Z"/></svg>';
+    document.getElementById('h').textContent = A.name;
+    document.getElementById('lead').textContent = 'دعوة للانضمام إلى موردي';
+    document.getElementById('as').textContent = 'لعرض منتجاتك وخدماتك ومتابعة مخزونك ومبيعاتك.';
+    document.getElementById('en').textContent = 'Supplier Pro invite — install the app, then tap “Open” to link it to this company.';
+    [].forEach.call(document.querySelectorAll('.an'), function (e) { e.textContent = A.name; });
+    document.getElementById('dl').href = 'downloads/' + A.apk;
+  }
   var q = 'server=' + encodeURIComponent(origin);
   var isAndroid = /Android/i.test(navigator.userAgent);
   document.getElementById('open').href = isAndroid
-    ? 'intent://connect?' + q + '#Intent;scheme=mpro;package=com.marketingpro.marketer;S.browser_fallback_url=' + encodeURIComponent(origin + '/downloads/MarketerPro.apk') + ';end'
-    : 'mpro://connect?' + q;
+    ? 'intent://connect?' + q + '#Intent;scheme=' + A.scheme + ';package=' + A.pkg + ';S.browser_fallback_url=' + encodeURIComponent(origin + '/downloads/' + A.apk) + ';end'
+    : A.scheme + '://connect?' + q;
   fetch('/api/status').then(function (r) { return r.json(); }).then(function (j) { if (j.company) document.getElementById('co').textContent = j.company; }).catch(function () {});
 </script>
 </body>

@@ -7,8 +7,8 @@ async function seedDemo() {
   const between = (a, b) => a + rnd() * (b - a);
 
   // remove previous demo records (keep real admin)
-  for (const s of ['coupons', 'customers', 'orders', 'payouts', 'campaigns']) { await DB.clear(s); S.data[s] = []; }
-  for (const u of S.data.users.filter(u => u.role === 'marketer')) await remove('users', u.id);
+  for (const s of ['coupons', 'customers', 'orders', 'payouts', 'campaigns', 'products', 'stockMoves']) { await DB.clear(s); S.data[s] = []; }
+  for (const u of S.data.users.filter(u => u.role === 'marketer' || u.role === 'supplier')) await remove('users', u.id);
 
   const M = [
     ['سارة أحمد', 'sara_ahmed', 'instagram', 128000, 12, 'influencer', 1.6],
@@ -97,6 +97,47 @@ async function seedDemo() {
     }
   }
 
+  /* suppliers, their catalog, and the last 60 days of sales linked to it */
+  const SUP = [
+    ['آمال عثمان', 'amal_supply', 'مؤسسة آمال للتجارة', 'goods', 'الخرطوم'],
+    ['طارق الزين', 'tech_zone', 'تك زون للإلكترونيات', 'goods', 'بحري'],
+    ['سلمى إدريس', 'oasis_services', 'خدمات الواحة', 'services', 'أم درمان']
+  ];
+  const suppliers = SUP.map(([name, username, company, businessType, city]) => ({
+    id: uid(), role: 'supplier', name, username, company, businessType, city, salt, password: pw, status: 'active', address: '',
+    phone: '+249 9' + String(10000000 + Math.floor(rnd() * 89999999)).slice(0, 8), email: username.replace('_', '.') + '@mail.com', createdAt: addDays(now, -150).toISOString()
+  }));
+  const P = [ // name, supplier, category, price, cost, unit, reorder, reorderQty, left on the shelf, specs, kind
+    ['عطر فاخر 85 مل', 0, 'عطور', 145, 90, 'زجاجة', 10, 40, 34, [['الحجم', '85 مل'], ['النوع', 'أو دو برفان'], ['الثبات', '8–10 ساعات']]],
+    ['ساعة ذكية Pro', 1, 'إلكترونيات', 320, 230, 'قطعة', 8, 25, 5, [['الشاشة', 'AMOLED 1.43"'], ['البطارية', 'حتى 7 أيام'], ['مقاومة الماء', 'IP68'], ['اللون', 'أسود']]],
+    ['حقيبة جلد طبيعي', 0, 'إكسسوارات', 210, 140, 'قطعة', 6, 20, 0, [['الخامة', 'جلد بقري طبيعي'], ['المقاس', '32×24 سم'], ['اللون', 'بني']]],
+    ['سماعات لاسلكية', 1, 'إلكترونيات', 120, 75, 'علبة', 10, 50, 42, [['الاتصال', 'Bluetooth 5.3'], ['عزل الضوضاء', 'نعم'], ['التشغيل', '30 ساعة مع العلبة']]],
+    ['طقم عناية بالبشرة', 0, 'عناية', 95, 55, 'طقم', 12, 40, 9, [['المحتوى', 'غسول + تونر + مرطب'], ['نوع البشرة', 'جميع الأنواع']]],
+    ['شاحن سريع 65 واط', 1, 'إلكترونيات', 45, 24, 'قطعة', 15, 60, 60, [['القدرة', '65W GaN'], ['المنافذ', 'USB-C ×2 + USB-A']]],
+    ['تغليف هدايا فاخر', 2, 'خدمات', 15, 6, 'طلب', 0, 0, null, [['المدة', 'نفس اليوم']], 'service'],
+    ['توصيل سريع داخل الخرطوم', 2, 'خدمات', 25, 15, 'توصيلة', 0, 0, null, [['المدة', 'خلال 3 ساعات'], ['التغطية', 'الخرطوم، بحري، أم درمان']], 'service']
+  ];
+  const products = P.map(([name, si, category, price, cost, unit, reorderLevel, reorderQty, left, specs, kind]) => ({
+    id: uid(), name, supplierId: suppliers[si].id, category, price, cost, unit, reorderLevel, reorderQty, specs, kind: kind || 'product', trackStock: left !== null,
+    sku: (category === 'خدمات' ? 'SRV-' : 'PRD-') + String(100 + Math.floor(rnd() * 900)), description: '', active: true, images: [], _left: left, createdAt: addDays(now, -120).toISOString()
+  }));
+  const goods = products.filter(p => p.trackStock);
+  for (const o of orders) {
+    if (!o.couponId || +new Date(o.createdAt) < +addDays(now, -60)) continue;
+    const p = rnd() < 0.12 ? pick(products.filter(x => !x.trackStock)) : pick(goods), qty = p.trackStock && rnd() < 0.25 ? 2 : 1;
+    const coupon = coupons.find(c => c.id === o.couponId), calc = computeOrderDemo(round2(p.price * qty), coupon, users);
+    Object.assign(o, { productId: p.id, qty, unitPrice: p.price, supplierId: p.supplierId, items: p.name + ' × ' + qty, subtotal: round2(p.price * qty), discount: calc.discount, total: calc.total, commission: calc.commission });
+  }
+  const stockMoves = [];
+  for (const p of goods) {
+    const taken = orders.filter(o => o.productId === p.id && (o.status === 'pending' || o.status === 'completed')).reduce((a, o) => a + o.qty, 0);
+    const total = taken + p._left, first = Math.max(p.reorderQty, Math.ceil(total * 0.6));
+    const sup = suppliers.find(u => u.id === p.supplierId);
+    stockMoves.push({ id: uid(), productId: p.id, supplierId: p.supplierId, type: 'restock', qty: first, note: 'الدفعة الأولى', by: sup.id, byName: sup.name, at: addDays(now, -90).toISOString() });
+    if (total > first) stockMoves.push({ id: uid(), productId: p.id, supplierId: p.supplierId, type: 'restock', qty: total - first, note: '', by: sup.id, byName: sup.name, at: addDays(now, -25).toISOString() });
+  }
+  products.forEach(p => delete p._left);
+
   const payouts = [];
   users.forEach(u => {
     for (let mth = 11; mth >= 1; mth--) {
@@ -109,8 +150,9 @@ async function seedDemo() {
 
   users.forEach(u => delete u.weight);
   const stamp = x => { x.updatedAt = x.updatedAt || nowISO(); x.createdAt = x.createdAt || nowISO(); return x; };
+  users.push(...suppliers);
   await DB.bulkPut('users', users.map(stamp)); S.data.users.push(...users);
-  for (const [k, arr] of [['coupons', coupons], ['customers', customers], ['orders', orders], ['payouts', payouts], ['campaigns', camps]]) {
+  for (const [k, arr] of [['products', products], ['stockMoves', stockMoves], ['coupons', coupons], ['customers', customers], ['orders', orders], ['payouts', payouts], ['campaigns', camps]]) {
     await DB.bulkPut(k, arr.map(stamp)); S.data[k] = arr;
   }
   S.meta.nextOrderNo = no;

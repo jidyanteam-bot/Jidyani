@@ -256,7 +256,7 @@ const Outbox = {
           if (it.image) receiptId = (await Remote.call('POST', '/api/receipts', { image: it.image }, { timeout: 180000 })).receiptId;
           const j = await Remote.call('POST', '/api/sales', { ...it.f, receiptId, manualReview: !!it.manual });
           if (!S.data.customers.some(x => x.id === j.customer.id)) S.data.customers.push(j.customer);
-          if (!S.data.orders.some(x => x.id === j.order.id)) S.data.orders.push(j.order);
+          if (!S.data.orders.some(x => x.id === j.order.id)) { S.data.orders.push(j.order); if (j.order.productId) stockSync(); }
           await this.remove(it.id);
           sent++;
         } catch (e) {
@@ -281,7 +281,7 @@ function outboxHTML() {
     const st = it.status, color = st === 'failed' ? 'var(--danger)' : st === 'sending' ? 'var(--primary)' : 'var(--warn)';
     return `<div class="item" style="align-items:flex-start"><div class="avatar" style="background:${color}">${ic(st === 'failed' ? 'x' : st === 'sending' ? 'upload' : 'clock')}</div>
       <div class="body"><div class="t">${esc(it.f.buyerName)} · <span class="num">${fmtMoney(+it.f.amount)}</span></div>
-        <div class="s">${esc(it.f.product)} · ${t('bk_' + it.f.payBank)} <span class="ltr-inline">${esc(normRef(it.f.transferRef))}</span></div>
+        <div class="s">${esc(it.f.productId ? ((byId("products", it.f.productId) || {}).name || "—") + " × " + (it.f.qty || 1) : it.f.product)} · ${t('bk_' + it.f.payBank)} <span class="ltr-inline">${esc(normRef(it.f.transferRef))}</span></div>
         <div class="s">${fmtDateTime(it.at)} · <b style="color:${color}">${t('ob_' + st)}</b></div>
         ${st === 'failed' && it.err ? `<div class="small" style="color:var(--danger);margin-top:4px">${esc(errText(it.err))}</div>` : ''}
         ${Outbox.canManual(it) ? `<button class="btn sm ghost" style="margin-top:6px" data-act="outboxManual" data-id="${it.id}">${ic('send')}${t('outboxManual')}</button>` : ''}

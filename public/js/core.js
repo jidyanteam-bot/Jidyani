@@ -2,14 +2,14 @@
 /* ================= Core: state, helpers, UI primitives ================= */
 const S = {
   user: null,
-  data: { users: [], coupons: [], customers: [], orders: [], payouts: [], campaigns: [] },
+  data: { users: [], coupons: [], customers: [], orders: [], payouts: [], campaigns: [], products: [], stockMoves: [] },
   meta: { id: 'settings', company: '', currency: 'USD', defaultDiscount: 10, defaultCommission: 10, allowSignup: true, nextOrderNo: 10001 },
   prefs: JSON.parse(localStorage.getItem('mp_prefs') || '{}'),
   charts: [],
   sheets: [],
   ui: {} // per-view ephemeral state
 };
-S.prefs = Object.assign({ lang: 'ar', theme: 'system', accent: window.FLAVOR === 'marketer' ? 'green' : 'violet', autoLock: 5 }, S.prefs);
+S.prefs = Object.assign({ lang: 'ar', theme: 'system', accent: window.FLAVOR === 'marketer' ? 'green' : window.FLAVOR === 'supplier' ? 'gold' : 'violet', autoLock: 5 }, S.prefs);
 delete S.prefs.session; // sessions are never persisted: closing the app signs out
 const savePrefs = () => localStorage.setItem('mp_prefs', JSON.stringify(S.prefs));
 
@@ -180,13 +180,23 @@ async function save(store, obj) {
   const arr = S.data[store];
   const i = arr.findIndex(x => x.id === obj.id);
   if (i >= 0) arr[i] = obj; else arr.push(obj);
+  if (store === 'orders' && obj.productId) stockSync();
   return obj;
+}
+/* server mode: an order linked to a product changed the product's stock on the server: fetch it now */
+function stockSync() {
+  if (typeof Remote !== 'undefined' && Remote.on && Remote.token) setTimeout(() => Remote.pull(false).then(c => c && Remote.refreshView()).catch(() => { }), 60);
 }
 /* server mode: a refused change must not stay on screen */
 function resyncAfterRefusal(e) {
   if (typeof Remote !== 'undefined' && Remote.on && Remote.token && e && e.code !== 'offline') Remote.pull(true).then(() => Remote.refreshView()).catch(() => { });
 }
-async function remove(store, id) { try { await DB.del(store, id); } catch (e) { resyncAfterRefusal(e); throw e; } S.data[store] = S.data[store].filter(x => x.id !== id); }
+async function remove(store, id) {
+  const linked = store === 'orders' && (byId('orders', id) || {}).productId;
+  try { await DB.del(store, id); } catch (e) { resyncAfterRefusal(e); throw e; }
+  S.data[store] = S.data[store].filter(x => x.id !== id);
+  if (linked) stockSync();
+}
 async function saveMeta() { const r = await DB.put('meta', S.meta); if (r && typeof r === 'object' && r !== S.meta) Object.assign(S.meta, r); }
 async function loadAll() {
   if (typeof Remote !== 'undefined' && Remote.on) { if (Remote.token) await Remote.pull(true); return; }
@@ -463,7 +473,8 @@ const ROLES = {
 };
 const DEFAULT_PERMS = { ...ROLES.sales };
 const roleOf = perms => { const p = Object.assign({}, DEFAULT_PERMS, perms); return Object.keys(ROLES).find(r => PERMS.every(k => !!ROLES[r][k] === !!p[k])) || 'custom'; };
-const can = p => isAdmin() || !!(S.user && Object.assign({}, DEFAULT_PERMS, S.user.perms)[p]);
+const can = p => isAdmin() || !!(S.user && S.user.role === 'marketer' && Object.assign({}, DEFAULT_PERMS, S.user.perms)[p]);
+const isSupplier = () => !!(S.user && S.user.role === 'supplier');
 const bankStr = m => [m.bankName && t('bk_' + m.bankName) !== 'bk_' + m.bankName ? t('bk_' + m.bankName) : m.bankName, m.accountName, m.accountNumber, m.iban].filter(Boolean).join(' · ') || m.payoutInfo || '';
 const BANKS = ['bok', 'faisal', 'omdurman', 'khartoumIslamic', 'blueNile', 'baraka', 'tadamon', 'sfb', 'shamal', 'saudiSudanese', 'animal', 'farmers', 'workers', 'savings', 'agric', 'alnile', 'mashreq', 'wallet', 'other'];
 const PAY_BANKS = BANKS.filter(b => b !== 'wallet');
@@ -493,8 +504,21 @@ function checkSale(d, exceptId, rc) {
   add('c_code', c && couponStatus(c).k === 'active');
   add('c_buyer', /^\S{2,}(\s+\S{2,})+$/.test(String(d.buyerName || '').trim()), t('c_buyerWhy'));
   add('c_address', String(d.buyerAddress || '').trim().length >= 8, t('c_addressWhy'));
-  add('c_product', String(d.product || '').trim().length >= 2);
+  // with a catalog the sale names one of its products: quantity, stock and price are checked too
+  const prod = d.productId ? byId('products', d.productId) : null, catalog = typeof Supply !== 'undefined' && Supply.sellable().length > 0;
+  const qty = Math.floor(+d.qty || 0);
+  if (d.productId || catalog) add('c_product', !!(prod && Supply.listed(prod)), t('chooseProduct'));
+  else add('c_product', String(d.product || '').trim().length >= 2);
+  if (prod) {
+    add('c_qty', qty >= 1 && qty <= 100000, t('c_qtyWhy'));
+    const st = Supply.stock(prod), mine = exceptId ? byId('orders', exceptId) : null;
+    if (st.stockState !== 'service') add('c_stock', StockCore.canTake(st, qty, mine), t('c_stockWhy', { n: fmtNum(Math.max(0, st.available || 0)) }));
+  }
   const amt = +d.amount || 0, calc = fromPaid(amt, c);
+  if (prod && +prod.price > 0 && qty >= 1 && amt > 0) {
+    const exp = round2(prod.price * qty);
+    add('c_price', Math.abs(calc.subtotal - exp) <= Math.max(1, exp * 0.01), t('c_priceWhy', { v: fmtMoney(computeOrder(exp, c).total) }));
+  }
   let aw = '';
   if (amt <= 0) aw = t('c_amountPos');
   else if (R.minAmount && amt < R.minAmount) aw = t('c_amountMin', { v: fmtMoney(R.minAmount) });
@@ -520,7 +544,7 @@ function checkSale(d, exceptId, rc) {
     add('c_receipt', rc && rc.state === 'ready' && (!cmp || cmp.status !== 'invalid'), why);
   }
   if (cmp && cmp.status !== 'invalid') add('c_receiptMatch', cmp.status === 'match' || !!d.manualReview, t('c_receiptMatchWhy'));
-  return { checks: out, ok: out.every(x => x.ok), coupon: c, calc, cmp };
+  return { checks: out, ok: out.every(x => x.ok), coupon: c, calc, cmp, product: prod, qty };
 }
 
 /* ---------- Auto sign-out: on close (session in memory only) and after time in background ---------- */
