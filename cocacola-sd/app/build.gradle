@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.ccsd.stock'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.ccsd.stock"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    // A fixed signing key (from GitHub secrets) lets every new build install over the previous one and keep the data.
+    def ks = file('ddf-stock.jks')
+    signingConfigs {
+        ddf {
+            if (ks.exists()) {
+                storeFile ks
+                storePassword System.getenv('DDF_KEYSTORE_PASSWORD')
+                keyAlias 'ddfstock'
+                keyPassword System.getenv('DDF_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks.exists() ? signingConfigs.ddf : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

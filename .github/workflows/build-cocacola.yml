@@ -1,0 +1,54 @@
+name: Build CocaCola SD APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths: [ 'cocacola-sd/**', '.github/workflows/build-cocacola.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cocacola-sd
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Restore signing key
+        env:
+          DDF_KEYSTORE: ${{ secrets.DDF_KEYSTORE }}
+        run: |
+          if [ -n "$DDF_KEYSTORE" ]; then echo "$DDF_KEYSTORE" | base64 -d > app/ddf-stock.jks; echo "Using fixed signing key"; else echo "No DDF_KEYSTORE secret: using a temporary key"; fi
+
+      - name: Build APK
+        env:
+          DDF_KEYSTORE_PASSWORD: ${{ secrets.DDF_KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk CocaCola-SD.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CocaCola-SD-APK
+          path: cocacola-sd/CocaCola-SD.apk
+
+      - name: Publish release (download link for your phone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ccsd-v1.0.${{ github.run_number }}
+          name: CocaCola SD v1.0.${{ github.run_number }}
+          files: cocacola-sd/CocaCola-SD.apk
