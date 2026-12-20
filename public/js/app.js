@@ -12,14 +12,19 @@ const NAV = {
   supplier: {
     bottom: [['shome', 'home'], ['sproducts', 'package'], ['ssales', 'cart'], ['more', 'grid']],
     side: [['shome', 'home'], ['sproducts', 'package'], ['ssales', 'cart'], ['settings', 'settings']]
+  },
+  buyer: {
+    bottom: [['shop', 'storefront'], ['cart', 'bag'], ['sorders', 'invoice'], ['more', 'user']],
+    side: [['shop', 'storefront'], ['cart', 'bag'], ['sorders', 'invoice'], ['favorites', 'heart'], ['settings', 'settings']]
   }
 };
 const ROUTES = {
   admin: ['dashboard', 'marketers', 'marketer', 'coupons', 'orders', 'products', 'suppliers', 'customers', 'campaigns', 'payouts', 'reports', 'ai', 'settings', 'more'],
   marketer: ['home', 'catalog', 'mycodes', 'mysales', 'earnings', 'reports', 'ai', 'settings', 'more'],
-  supplier: ['shome', 'sproducts', 'ssales', 'settings', 'more']
+  supplier: ['shome', 'sproducts', 'ssales', 'settings', 'more'],
+  buyer: ['shop', 'cart', 'checkout', 'sorders', 'favorites', 'settings', 'more']
 };
-const homeRoute = () => S.user.role === 'admin' ? 'dashboard' : S.user.role === 'supplier' ? 'shome' : 'home';
+const homeRoute = () => ({ admin: 'dashboard', supplier: 'shome', buyer: 'shop' })[S.user.role] || 'home';
 let shellBuilt = false, lastRoute = '';
 
 function parseHash() { const p = location.hash.replace(/^#\/?/, '').split('/'); return [p[0] || '', decodeURIComponent(p[1] || '')]; }
@@ -74,6 +79,7 @@ function render() {
   lastRoute = routeKey;
   onScroll();
   paintBell();
+  if (role === 'buyer') Cart.paint();
 }
 function rerender(full) { if (full || !S.user) shellBuilt = false; render(); }
 
@@ -142,8 +148,8 @@ function renderAuth(mode) {
         <button class="btn primary block" style="margin-top:8px">${t('login')}</button>
         ${IS_MARKETER_APP && Offline.accounts().length ? `<button type="button" class="btn ghost block" style="margin-top:10px" data-offline>${ic('globe')}${t('offlineLogin')}</button>` : ''}
       </form>
-      ${S.meta.allowSignup && !IS_SUPPLIER_APP ? `<div class="switch-link">${t('noAccount')} <button data-act="authMode" data-id="register">${t('registerMarketer')}</button></div>` : ''}
-      ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${Remote.on && Remote.info && Remote.info.demoServer && !IS_COMPANION ? t('demoAdminCreds') + '<br>' : ''}${IS_SUPPLIER_APP ? t('supDemoCreds') : t('demoCreds') + (IS_MARKETER_APP ? '' : '<br>' + t('supDemoCreds'))}</div>` : ''}`;
+      ${IS_SHOP_APP ? `<div class="switch-link">${t('noAccount')} <button data-act="shopRegister">${t('shopRegister')}</button></div>` : ''}${S.meta.allowSignup && !IS_SUPPLIER_APP && !IS_SHOP_APP ? `<div class="switch-link">${t('noAccount')} <button data-act="authMode" data-id="register">${t('registerMarketer')}</button></div>` : ''}
+      ${S.meta.demo ? `<div class="demo-note">${ic('info')} ${Remote.on && Remote.info && Remote.info.demoServer && !IS_COMPANION ? t('demoAdminCreds') + '<br>' : ''}${IS_SHOP_APP ? t('shopDemoCreds') : IS_SUPPLIER_APP ? t('supDemoCreds') : t('demoCreds') + (IS_MARKETER_APP ? '' : '<br>' + t('supDemoCreds') + '<br>' + t('shopDemoCreds'))}</div>` : ''}`;
   } else {
     html = `<h2>${t('joinAsMarketer')}</h2><p class="muted" style="margin:0 0 20px">${t('registerHint')}</p>
       <form id="authForm" autocomplete="off">
@@ -236,11 +242,11 @@ async function submitAuth(mode, f, err) {
     }
 }
 function login(u) {
-  if ((IS_MARKETER_APP && u.role !== 'marketer') || (IS_SUPPLIER_APP && u.role !== 'supplier')) { if (Remote.on) Remote.logout(); toast(t('adminUseMain'), 'lock'); return renderAuth('login'); }
+  if ((IS_MARKETER_APP && u.role !== 'marketer') || (IS_SUPPLIER_APP && u.role !== 'supplier') || (IS_SHOP_APP && u.role !== 'buyer')) { if (Remote.on) Remote.logout(); toast(t('adminUseMain'), 'lock'); return renderAuth('login'); }
   S.user = u; // kept in memory only — closing the app signs the user out
   shellBuilt = false;
   Feed.check();
-  location.hash = '#/' + (u.role === 'admin' ? 'dashboard' : u.role === 'supplier' ? 'shome' : 'home');
+  location.hash = '#/' + (({ admin: 'dashboard', supplier: 'shome', buyer: 'shop' })[u.role] || 'home');
   render();
   if (IS_COMPANION && Native && AndroidBridge.askNotifications) try { AndroidBridge.askNotifications(); } catch { /* old app */ }
   Push.setup();

@@ -9,8 +9,9 @@
    ===================================================================== */
 const IS_MARKETER_APP = window.FLAVOR === 'marketer';
 const IS_SUPPLIER_APP = window.FLAVOR === 'supplier';
-/* the two companion apps work only against the company server */
-const IS_COMPANION = IS_MARKETER_APP || IS_SUPPLIER_APP;
+const IS_SHOP_APP = window.FLAVOR === 'shop';
+/* the companion apps work only against the company server */
+const IS_COMPANION = IS_MARKETER_APP || IS_SUPPLIER_APP || IS_SHOP_APP;
 
 Object.assign(I18N.ar, {
   updates: 'التحديثات', noUpdates: 'لا توجد تحديثات بعد. ستظهر هنا قرارات الإدارة على طلباتك وأكوادك.', markAllRead: 'تعليم الكل كمقروء', latestUpdates: 'آخر التحديثات',
@@ -54,7 +55,17 @@ if (IS_SUPPLIER_APP) {
   });
   document.title = 'Supplier Pro';
 }
-const BRAND_ICON = IS_MARKETER_APP ? 'megaphone' : IS_SUPPLIER_APP ? 'package' : 'seal';
+if (IS_SHOP_APP) {
+  for (const L of ['ar', 'en']) Object.assign(I18N[L], {
+    appName: L === 'ar' ? 'متجر برو' : 'Shop Pro', appTag: L === 'ar' ? 'تسوّق كل المنتجات وادفع بسهولة' : 'Shop every product and pay with ease',
+    notifTitle: L === 'ar' ? 'متجر برو' : 'Shop Pro', adminUseMain: L === 'ar' ? 'هذا التطبيق للمشترين. حسابك يعمل في تطبيق الشركة الخاص به.' : 'This app is for shoppers. Your account works in its own company app.',
+    noUpdates: L === 'ar' ? 'لا توجد تحديثات بعد. ستظهر هنا حالة طلباتك.' : 'No updates yet. Your order status will appear here.',
+    connectHint: L === 'ar' ? 'أدخل عنوان المتجر الذي وصلك، أو افتح رابط المتجر فيرتبط التطبيق تلقائياً.' : 'Enter the shop address you received, or open the shop link to connect automatically.',
+    connectTitle: L === 'ar' ? 'اربط التطبيق بالمتجر' : 'Connect to the shop'
+  });
+  document.title = 'Shop Pro';
+}
+const BRAND_ICON = IS_MARKETER_APP ? 'megaphone' : IS_SUPPLIER_APP ? 'package' : IS_SHOP_APP ? 'bag' : 'seal';
 
 /* ---------- Feed ---------- */
 const Feed = {
@@ -78,6 +89,7 @@ const Feed = {
   check() {
     if (!S.user || isAdmin()) return;
     if (S.user.role === 'supplier') return SupplierFeed.check();
+    if (S.user.role === 'buyer') return BuyerFeed.check();
     const cur = this.snapshot(), prev = this.load('snap', null);
     this.store('snap', cur);
     if (!prev) return;
@@ -126,7 +138,7 @@ const Feed = {
 
 function feedItemHTML(x) {
   return `<button class="item${x.read ? '' : ' unread'}" data-act="feedOpen" data-id="${x.id}">
-    <div class="avatar" style="background:${/rejected|Off|Removed|permsOff|orderRemoved|sOut/.test(x.k) ? 'var(--danger)' : /sLow|sNew/.test(x.k) ? 'var(--warn)' : /approved|payout|newOrder|permsOn|codeOn|sSold|sOn/.test(x.k) ? 'var(--accent)' : 'var(--primary)'}">${ic(x.ic || 'info')}</div>
+    <div class="avatar" style="background:${/rejected|Off|Removed|permsOff|orderRemoved|sOut|bRejected/.test(x.k) ? 'var(--danger)' : /sLow|sNew|bReview/.test(x.k) ? 'var(--warn)' : /approved|payout|newOrder|permsOn|codeOn|sSold|sOn|bConfirmed/.test(x.k) ? 'var(--accent)' : 'var(--primary)'}">${ic(x.ic || 'info')}</div>
     <div class="body"><div class="t" style="white-space:normal">${esc(t(x.k, x.p))}</div><div class="s">${fmtDateTime(x.ts)}</div></div></button>`;
 }
 /* card on the marketer's home screen */
@@ -154,7 +166,8 @@ ACTIONS.feedOpen = id => {
   x.read = true; Feed.store('feed', all); paintBell();
   closeAllSheets();
   const go = x.go || '';
-  if (go.startsWith('product:')) { const pid = go.slice(8); if (byId('products', pid)) setTimeout(() => ACTIONS.productSheet(pid), 250); else location.hash = '#/sproducts'; }
+  if (go.startsWith('sorder:')) { const oid = go.slice(7); if (byId('orders', oid)) setTimeout(() => ACTIONS.sorderSheet(oid), 250); else location.hash = '#/sorders'; }
+  else if (go.startsWith('product:')) { const pid = go.slice(8); if (byId('products', pid)) setTimeout(() => ACTIONS.productSheet(pid), 250); else location.hash = '#/sproducts'; }
   else if (go.startsWith('order:')) { const oid = go.slice(6); if (byId('orders', oid)) setTimeout(() => ACTIONS.mySaleSheet(oid), 250); else location.hash = '#/mysales'; }
   else if (go) location.hash = go;
 };
@@ -165,7 +178,7 @@ const Push = {
   /* after sign-in: hand the server's Firebase settings to Android and register this device */
   setup() {
     this.active = false;
-    const cfg = Remote.on && Remote.info && (IS_SUPPLIER_APP ? (Remote.info.pushApps || {}).supplier : Remote.info.push);
+    const cfg = Remote.on && Remote.info && (IS_SUPPLIER_APP ? (Remote.info.pushApps || {}).supplier : IS_SHOP_APP ? (Remote.info.pushApps || {}).shop : Remote.info.push);
     if (!IS_COMPANION || !cfg || !Native || !window.AndroidBridge.pushConfigure) return;
     try {
       const r = AndroidBridge.pushConfigure(JSON.stringify(cfg));

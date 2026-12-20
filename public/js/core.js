@@ -9,7 +9,7 @@ const S = {
   sheets: [],
   ui: {} // per-view ephemeral state
 };
-S.prefs = Object.assign({ lang: 'ar', theme: 'system', accent: window.FLAVOR === 'marketer' ? 'green' : window.FLAVOR === 'supplier' ? 'gold' : 'violet', autoLock: 5 }, S.prefs);
+S.prefs = Object.assign({ lang: 'ar', theme: 'system', accent: window.FLAVOR === 'marketer' ? 'green' : window.FLAVOR === 'supplier' ? 'gold' : window.FLAVOR === 'shop' ? 'teal' : 'violet', autoLock: 5 }, S.prefs);
 delete S.prefs.session; // sessions are never persisted: closing the app signs out
 const savePrefs = () => localStorage.setItem('mp_prefs', JSON.stringify(S.prefs));
 

@@ -37,7 +37,7 @@ Object.assign(I18N.ar, {
   sApp: 'المورد برو', sTag: 'تطبيق الموردين المرتبط بالشركة', supplierOnly: 'هذا التطبيق للموردين فقط. استخدم تطبيق «تسويق برو» أو «المسوق برو».',
   ev_sNew: 'طلب جديد: {q} من «{name}» بانتظار الاعتماد', ev_sSold: 'بيع {q} من «{name}» بقيمة {amount}', ev_sReturned: 'عادت {q} من «{name}» إلى المخزون (طلب مرفوض أو مسترجع)',
   ev_sLow: 'شارف على النفاد: «{name}» بقي منه {n}. زوّد الكمية.', ev_sOut: 'نفد المخزون: «{name}». زوّد الكمية ليعود للبيع.', ev_sOff: 'توقف عرض «{name}» للبيع', ev_sOn: 'عاد «{name}» معروضاً للبيع',
-  showAll: 'الكل', search: 'بحث…', deleteQ: 'تأكيد الحذف؟', serverRequired: 'هذه الميزة تعمل مع الخادم المشترك فقط', filterLow: 'يحتاج تزويداً', filterHidden: 'غير معروض', returned: 'مرتجع', pricePer: 'للوحدة', totalValue: 'القيمة', supDemoCreds: 'حساب مورد تجريبي: amal_supply — كلمة المرور 123456'
+  p_compareAt: 'السعر قبل التخفيض', p_compareAtHint: 'اختياري. يظهر في المتجر مشطوباً مع نسبة الخصم', viaShop: 'من المتجر', showAll: 'الكل', search: 'بحث…', deleteQ: 'تأكيد الحذف؟', serverRequired: 'هذه الميزة تعمل مع الخادم المشترك فقط', filterLow: 'يحتاج تزويداً', filterHidden: 'غير معروض', returned: 'مرتجع', pricePer: 'للوحدة', totalValue: 'القيمة', supDemoCreds: 'حساب مورد تجريبي: amal_supply — كلمة المرور 123456'
 });
 Object.assign(I18N.en, {
   nav_products: 'Products', nav_suppliers: 'Suppliers', nav_catalog: 'Products', nav_shome: 'Home', nav_sproducts: 'My products', nav_ssales: 'Sales',
@@ -67,7 +67,7 @@ Object.assign(I18N.en, {
   sApp: 'Supplier Pro', sTag: 'The suppliers app linked to the company', supplierOnly: 'This app is for suppliers only. Use Marketing Pro or Marketer Pro.',
   ev_sNew: 'New order: {q} of "{name}" awaiting approval', ev_sSold: '{q} of "{name}" sold for {amount}', ev_sReturned: '{q} of "{name}" back in stock (order rejected or refunded)',
   ev_sLow: 'Running low: "{name}" has {n} left. Restock it.', ev_sOut: 'Out of stock: "{name}". Restock it to sell again.', ev_sOff: '"{name}" is no longer listed for sale', ev_sOn: '"{name}" is listed for sale again',
-  showAll: 'All', search: 'Search…', deleteQ: 'Delete this?', serverRequired: 'This works with the shared server only', filterLow: 'Needs restock', filterHidden: 'Not listed', returned: 'Returned', pricePer: 'per unit', totalValue: 'Value', supDemoCreds: 'Demo supplier account: amal_supply — password 123456'
+  p_compareAt: 'Price before discount', p_compareAtHint: 'Optional. Shown struck through in the shop with the discount %', viaShop: 'from the shop', showAll: 'All', search: 'Search…', deleteQ: 'Delete this?', serverRequired: 'This works with the shared server only', filterLow: 'Needs restock', filterHidden: 'Not listed', returned: 'Returned', pricePer: 'per unit', totalValue: 'Value', supDemoCreds: 'Demo supplier account: amal_supply — password 123456'
 });
 
 /* ---------- Data ---------- */
@@ -84,7 +84,7 @@ const Supply = {
   /* stock figures: from the server in shared mode, computed here on a single device */
   stock(p) {
     if (Remote.on) return p;
-    const t = StockCore.tally(S.data.orders.filter(o => o.productId === p.id), (S.data.stockMoves || []).filter(m => m.productId === p.id));
+    const t = StockCore.tally(S.data.orders.filter(o => StockCore.productIds(o).includes(p.id)), (S.data.stockMoves || []).filter(m => m.productId === p.id));
     return { ...p, ...StockCore.fields(p, t.get(p.id)) };
   },
   state(p) { return p.active === false ? 'hidden' : this.stock(p).stockState || 'ok'; },
@@ -141,7 +141,7 @@ const Supply = {
   },
   async remove(p) {
     if (!Remote.on) {
-      if (S.data.orders.some(o => o.productId === p.id)) throw Object.assign(new Error('productInUse'), { code: 'productInUse' });
+      if (S.data.orders.some(o => StockCore.productIds(o).includes(p.id))) throw Object.assign(new Error('productInUse'), { code: 'productInUse' });
       for (const m of S.data.stockMoves.filter(m => m.productId === p.id)) await remove('stockMoves', m.id);
     }
     await remove('products', p.id);
@@ -200,7 +200,7 @@ ACTIONS.productSheet = id => {
   const p = byId('products', id); if (!p) return;
   const s = Supply.stock(p), manage = Supply.canManage(p), st = Supply.state(p);
   const moves = manage ? (S.data.stockMoves || []).filter(m => m.productId === p.id).sort((a, b) => String(b.at).localeCompare(String(a.at))) : [];
-  const sales = manage ? S.data.orders.filter(o => o.productId === p.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))) : [];
+  const sales = manage ? S.data.orders.filter(o => StockCore.productIds(o).includes(p.id)).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))) : [];
   const sup = Supply.supplier(p);
   const imgs = (p.images || []).map(i => `<div class="pgal-item"><img data-pimg="${p.id}|${i}" alt="" data-act="productImg" data-id="${p.id}|${i}">${manage ? `<button class="icon-btn" data-act="productImgDel" data-id="${p.id}|${i}">${ic('trash')}</button>` : ''}</div>`).join('');
   const canSell = S.user.role === 'marketer' && can('recordSales') && Supply.listed(p) && s.stockState !== 'out';
@@ -225,7 +225,7 @@ ACTIONS.productSheet = id => {
       ${manage ? `<div class="section-title"><span>${ic('warehouse', '', true)} ${t('stockHistory')}</span></div>
         ${moves.length ? `<div class="list">${moves.slice(0, 30).map(m => `<div class="item"><div class="avatar" style="background:${m.qty > 0 ? 'var(--accent)' : 'var(--danger)'}">${ic(m.type === 'restock' ? 'stackPlus' : 'stackMinus')}</div><div class="body"><div class="t">${t('mv_' + m.type)} <b class="num">${m.qty > 0 ? '+' : ''}${fmtNum(m.qty)}</b></div><div class="s">${fmtDateTime(m.at || m.createdAt)}${m.byName ? ' · ' + esc(m.byName) : ''}${m.note ? ' · ' + esc(m.note) : ''}</div></div></div>`).join('')}</div>` : `<div class="small muted">${t('noMoves')}</div>`}
         <div class="section-title"><span>${ic('cart', '', true)} ${t('salesOfProduct')}</span></div>
-        ${sales.length ? `<div class="list">${sales.slice(0, 30).map(o => saleLine(o)).join('')}</div>` : `<div class="small muted">${t('noSalesYet')}</div>`}` : ''}`,
+        ${sales.length ? `<div class="list">${sales.slice(0, 30).map(o => saleLine(o, p.id)).join('')}</div>` : `<div class="small muted">${t('noSalesYet')}</div>`}` : ''}`,
     foot: manage ? `<button class="btn ghost" data-act="productDel" data-id="${p.id}" style="color:var(--danger)">${ic('trash')}</button><button class="btn" data-act="productEdit" data-id="${p.id}">${ic('edit')}${t('edit')}</button>` : '',
     onMount(el) {
       hydratePImgs(el);
@@ -238,12 +238,17 @@ ACTIONS.productSheet = id => {
   });
 };
 /* one sale line as a supplier or admin sees it */
-function saleLine(o) {
-  const p = byId('products', o.productId), q = StockCore.qtyOf(o);
+/* only the lines that concern this view: one product (product sheet) or the supplier's own products */
+function saleLine(o, onlyPid) {
+  const mine = S.user.role === 'supplier' ? new Set(Supply.mine().map(p => p.id)) : null;
+  const ls = StockCore.linesOf(o).filter(l => onlyPid ? l.productId === onlyPid : !mine || mine.has(l.productId));
+  if (!ls.length) return '';
+  const p = byId('products', ls[0].productId), q = ls.reduce((n, l) => n + l.qty, 0), val = ls.reduce((n, l) => n + l.qty * l.unitPrice, 0);
+  const label = (p ? esc(p.name) : esc(ls[0].name || '—')) + (ls.length > 1 ? ` <span class="muted">+${ls.length - 1}</span>` : '');
   const tag = o.status === 'pending' ? t('s_reserved') : o.status === 'completed' ? t('s_sold') : t('returned');
   return `<div class="item"><div class="avatar" style="background:${o.status === 'completed' ? 'var(--accent)' : o.status === 'pending' ? 'var(--warn)' : 'var(--muted)'}">${ic(o.status === 'completed' ? 'check' : o.status === 'pending' ? 'clock' : 'returnIc')}</div>
-    <div class="body"><div class="t">${p ? esc(p.name) : '—'} × <span class="num">${fmtNum(q)}</span></div><div class="s">#${o.number || ''} · ${fmtDateTime(o.createdAt)}</div></div>
-    <div class="end"><div class="t num">${fmtMoney((+o.unitPrice || 0) * q)}</div><div class="s">${tag}</div></div></div>`;
+    <div class="body"><div class="t">${label} × <span class="num">${fmtNum(q)}</span></div><div class="s">#${o.number || ''} · ${fmtDateTime(o.createdAt)}${o.source === 'shop' ? ' · ' + t('viaShop') : ''}</div></div>
+    <div class="end"><div class="t num">${fmtMoney(val)}</div><div class="s">${tag}</div></div></div>`;
 }
 ACTIONS.productImg = v => { const [pid, id] = v.split('|'); pImgSrc(pid, id).then(src => src && openSheet({ title: t('p_images'), body: `<img src="${src}" style="width:100%;border-radius:14px">` })); };
 ACTIONS.productImgDel = async v => {
@@ -272,6 +277,7 @@ function productForm(p) {
       ${fld(t('p_unit'), `<input class="input" name="unit" value="${esc(p.unit || '')}" placeholder="${t('p_unitPh')}">`)}</div>
     <div class="row2">${fld(t('p_sku'), `<input class="input ltr" name="sku" value="${esc(p.sku || '')}" autocapitalize="characters">`)}
       ${fld(t('p_cost'), `<input class="input ltr" name="cost" type="number" min="0" step="0.01" inputmode="decimal" value="${p.cost || ''}">`)}</div>
+    ${fld(t('p_compareAt'), `<input class="input ltr" name="compareAt" type="number" min="0" step="0.01" inputmode="decimal" value="${p.compareAt || ''}" placeholder="${t('optional')}">`, t('p_compareAtHint'))}
     ${isAdmin() ? fld(t('p_supplier'), `<select class="input" name="supplierId">${opt('', t('p_noSupplier'), !p.supplierId)}${sups.map(u => opt(u.id, (u.company || u.name) + ' · @' + u.username, u.id === p.supplierId)).join('')}</select>`) : ''}
     <div class="form-sec">${ic('warehouse', '', true)}${t('stockHistory')}</div>
     <label class="check" style="justify-content:space-between;margin-bottom:10px"><span>${t('p_track')}<br><span class="small muted">${t('p_trackHint')}</span></span><span class="switch"><input type="checkbox" name="trackStock" ${p.trackStock !== false ? 'checked' : ''}><span></span></span></label>
@@ -288,7 +294,7 @@ function productForm(p) {
     ${isNew ? `<div class="small muted">${ic('images')} ${t('p_imgLimit', { n: 6 })}</div>` : ''}
     <div class="hint bad" id="fErr"></div>`, async (f, form) => {
     const rec = {
-      ...p, id: p.id || uid(), name: f.name.trim(), kind: f.kind, category: f.category.trim(), price: round2(+f.price || 0), unit: f.unit.trim(), sku: f.sku.trim(), cost: round2(+f.cost || 0),
+      ...p, id: p.id || uid(), name: f.name.trim(), kind: f.kind, category: f.category.trim(), price: round2(+f.price || 0), compareAt: +f.compareAt > +f.price ? round2(+f.compareAt) : 0, unit: f.unit.trim(), sku: f.sku.trim(), cost: round2(+f.cost || 0),
       supplierId: isAdmin() ? f.supplierId : S.user.role === 'supplier' ? S.user.id : (p.supplierId || ''), trackStock: !!f.trackStock, active: !!f.active,
       reorderLevel: Math.max(0, Math.floor(+f.reorderLevel || 0)), reorderQty: Math.max(0, Math.floor(+f.reorderQty || 0)), specs: textToSpecs(f.specs), description: f.description
     };
@@ -447,14 +453,16 @@ VIEWS.catalog = () => {
 /* ---------- Supplier app ---------- */
 function supplierStats() {
   const ps = Supply.mine(), ids = new Set(ps.map(p => p.id));
-  const os = S.data.orders.filter(o => ids.has(o.productId));
+  const my = o => StockCore.linesOf(o).filter(l => ids.has(l.productId));
+  const os = S.data.orders.filter(o => my(o).length);
   const recent = os.filter(o => o.status === 'completed' && +new Date(o.updatedAt || o.createdAt) >= daysAgo(30));
+  const sumQ = arr => arr.reduce((n, o) => n + my(o).reduce((a, l) => a + l.qty, 0), 0);
   return {
     ps, os,
     avail: ps.reduce((n, p) => n + (Supply.stock(p).stockState === 'service' ? 0 : Math.max(0, Supply.stock(p).available || 0)), 0),
-    reserved: os.filter(o => o.status === 'pending').reduce((n, o) => n + StockCore.qtyOf(o), 0),
-    sold30: recent.reduce((n, o) => n + StockCore.qtyOf(o), 0),
-    value30: recent.reduce((n, o) => n + (+o.unitPrice || 0) * StockCore.qtyOf(o), 0),
+    reserved: sumQ(os.filter(o => o.status === 'pending')),
+    sold30: sumQ(recent),
+    value30: recent.reduce((n, o) => n + my(o).reduce((a, l) => a + l.qty * l.unitPrice, 0), 0),
     low: ps.filter(p => p.active !== false && Supply.needsRestock(p))
   };
 }
@@ -470,7 +478,7 @@ VIEWS.shome = () => {
       ${st.low.length ? `<div class="list">${st.low.slice(0, 5).map(p => productRow(p)).join('')}</div>` : `<div class="card small">${ic('check')} ${st.ps.length ? t('allGood') : t('noProductsSupplier')}</div>`}
       ${!st.ps.length ? `<button class="btn primary block" style="margin-top:12px" data-act="addProduct">${ic('plus')}${t('addProduct')}</button>` : ''}
       <div class="section-title"><span>${t('nav_ssales')}</span><a href="#/ssales">${t('viewAll')}</a></div>
-      ${recent.length ? `<div class="list">${recent.map(saleLine).join('')}</div>` : `<div class="card small muted">${t('noSalesYet')}</div>`}`,
+      ${recent.length ? `<div class="list">${recent.map(o => saleLine(o)).join('')}</div>` : `<div class="card small muted">${t('noSalesYet')}</div>`}`,
     mount: el => hydratePImgs(el)
   };
 };
@@ -493,7 +501,7 @@ VIEWS.ssales = () => {
     title: t('nav_ssales'),
     html: `<div class="grid kpis">${kpi(t('unitsSold30'), fmtNum(st.sold30), 'cart', 'c2')}${kpi(t('sold30Value'), fmtMoney(st.value30, true), 'coins', 'c4')}${kpi(t('s_reserved'), fmtNum(st.reserved), 'clock', 'c3')}${kpi(t('unitsAvailable'), fmtNum(st.avail), 'package')}</div>
       <div style="margin-top:12px">${chips('ssFilter', ['all', 'pending', 'completed', 'returned'], v => v === 'all' ? t('showAll') : v === 'pending' ? t('s_reserved') : v === 'completed' ? t('s_sold') : t('returned'), 'all')}</div>
-      <div id="list">${limited('ssales', arr, saleLine, 'cart')}</div>`
+      <div id="list">${limited('ssales', arr, o => saleLine(o), 'cart')}</div>`
   };
 };
 
@@ -502,15 +510,16 @@ const SupplierFeed = {
   snapshot() {
     const ps = Supply.mine(), ids = new Set(ps.map(p => p.id));
     return {
-      s: 1,
+      s: 2,
       products: Object.fromEntries(ps.map(p => { const s = Supply.stock(p); return [p.id, [p.name, s.stockState, s.available, p.active !== false ? 1 : 0]]; })),
-      orders: Object.fromEntries(S.data.orders.filter(o => ids.has(o.productId)).map(o => [o.id, [o.status, StockCore.qtyOf(o), o.productId, (+o.unitPrice || 0) * StockCore.qtyOf(o)]]))
+      // one entry per order line of this supplier's products
+      orders: Object.fromEntries(S.data.orders.flatMap(o => StockCore.linesOf(o).filter(l => ids.has(l.productId)).map(l => [o.id + '|' + l.productId, [o.status, l.qty, l.productId, l.unitPrice * l.qty]])))
     };
   },
   check() {
     const cur = this.snapshot(), prev = Feed.load('snap', null);
     Feed.store('snap', cur);
-    if (!prev || !prev.s) return;
+    if (!prev || prev.s !== 2) return; // first run or an older snapshot format: just remember the state
     const ev = [], add = (k, p, icn, go) => ev.push({ id: uid(), ts: nowISO(), k, p, ic: icn, go, read: false });
     const nm = id => (cur.products[id] || prev.products[id] || ['—'])[0];
     for (const [id, o] of Object.entries(cur.orders)) {

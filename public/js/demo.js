@@ -8,7 +8,7 @@ async function seedDemo() {
 
   // remove previous demo records (keep real admin)
   for (const s of ['coupons', 'customers', 'orders', 'payouts', 'campaigns', 'products', 'stockMoves']) { await DB.clear(s); S.data[s] = []; }
-  for (const u of S.data.users.filter(u => u.role === 'marketer' || u.role === 'supplier')) await remove('users', u.id);
+  for (const u of S.data.users.filter(u => u.role === 'marketer' || u.role === 'supplier' || u.role === 'buyer')) await remove('users', u.id);
 
   const M = [
     ['سارة أحمد', 'sara_ahmed', 'instagram', 128000, 12, 'influencer', 1.6],
@@ -115,12 +115,18 @@ async function seedDemo() {
     ['طقم عناية بالبشرة', 0, 'عناية', 95, 55, 'طقم', 12, 40, 9, [['المحتوى', 'غسول + تونر + مرطب'], ['نوع البشرة', 'جميع الأنواع']]],
     ['شاحن سريع 65 واط', 1, 'إلكترونيات', 45, 24, 'قطعة', 15, 60, 60, [['القدرة', '65W GaN'], ['المنافذ', 'USB-C ×2 + USB-A']]],
     ['تغليف هدايا فاخر', 2, 'خدمات', 15, 6, 'طلب', 0, 0, null, [['المدة', 'نفس اليوم']], 'service'],
-    ['توصيل سريع داخل الخرطوم', 2, 'خدمات', 25, 15, 'توصيلة', 0, 0, null, [['المدة', 'خلال 3 ساعات'], ['التغطية', 'الخرطوم، بحري، أم درمان']], 'service']
+    ['توصيل سريع داخل الخرطوم', 2, 'خدمات', 25, 15, 'توصيلة', 0, 0, null, [['المدة', 'خلال 3 ساعات'], ['التغطية', 'الخرطوم، بحري، أم درمان']], 'service'],
+    ['باور بانك 20000 مللي أمبير', 1, 'إلكترونيات', 85, 52, 'قطعة', 10, 40, 27, [['السعة', '20000 mAh'], ['الشحن', '22.5W سريع'], ['المنافذ', 'USB-C + USB-A ×2']]],
+    ['نظارة شمسية مستقطبة', 0, 'إكسسوارات', 60, 32, 'قطعة', 8, 30, 18, [['العدسات', 'مستقطبة UV400'], ['الإطار', 'معدني خفيف']]],
+    ['مبخرة كهربائية', 0, 'عطور', 70, 40, 'قطعة', 6, 20, 11, [['التشغيل', 'USB قابلة للشحن'], ['اللون', 'ذهبي']]]
   ];
+  const COMPARE = { 'عطر فاخر 85 مل': 170, 'ساعة ذكية Pro': 380, 'سماعات لاسلكية': 150, 'طقم عناية بالبشرة': 115, 'نظارة شمسية مستقطبة': 80 };
   const products = P.map(([name, si, category, price, cost, unit, reorderLevel, reorderQty, left, specs, kind]) => ({
     id: uid(), name, supplierId: suppliers[si].id, category, price, cost, unit, reorderLevel, reorderQty, specs, kind: kind || 'product', trackStock: left !== null,
-    sku: (category === 'خدمات' ? 'SRV-' : 'PRD-') + String(100 + Math.floor(rnd() * 900)), description: '', active: true, images: [], _left: left, createdAt: addDays(now, -120).toISOString()
+    sku: (category === 'خدمات' ? 'SRV-' : 'PRD-') + String(100 + Math.floor(rnd() * 900)), description: '', active: true, images: [], _left: left, createdAt: addDays(now, -120).toISOString(),
+    ...(COMPARE[name] ? { compareAt: COMPARE[name] } : {})
   }));
+  products.slice(-3).forEach((p, i) => { p.createdAt = addDays(now, -6 + i * 2).toISOString(); });
   const goods = products.filter(p => p.trackStock);
   for (const o of orders) {
     if (!o.couponId || +new Date(o.createdAt) < +addDays(now, -60)) continue;
@@ -128,9 +134,33 @@ async function seedDemo() {
     const coupon = coupons.find(c => c.id === o.couponId), calc = computeOrderDemo(round2(p.price * qty), coupon, users);
     Object.assign(o, { productId: p.id, qty, unitPrice: p.price, supplierId: p.supplierId, items: p.name + ' × ' + qty, subtotal: round2(p.price * qty), discount: calc.discount, total: calc.total, commission: calc.commission });
   }
+  /* a buyer of the shop app «متجر برو» with orders made in the app (one order = several lines) */
+  const buyer = { id: uid(), role: 'buyer', name: 'هبة الطيب', username: 'hiba_shop', salt, password: pw, status: 'active', phone: '+249 912345678', email: '', city: 'الخرطوم', address: 'الخرطوم، الرياض، شارع المشتل، منزل 14', createdAt: addDays(now, -20).toISOString() };
+  const bCust = { id: uid(), name: buyer.name, phone: buyer.phone, email: '', city: buyer.city, address: buyer.address, userId: buyer.id, marketerId: '', createdAt: buyer.createdAt };
+  customers.push(bCust);
+  const byName = n => products.find(p => p.name === n);
+  const shopOrder = (daysAgo, picks, status, coupon) => {
+    const lines = picks.map(([n, qty]) => { const p = byName(n); return { productId: p.id, name: p.name, qty, unitPrice: p.price, supplierId: p.supplierId }; });
+    const subtotal = round2(lines.reduce((a, l) => a + l.qty * l.unitPrice, 0)), calc = computeOrderDemo(subtotal, coupon, users);
+    const when = addDays(now, -daysAgo); when.setHours(daysAgo ? 18 : now.getHours(), daysAgo ? 20 : Math.max(0, now.getMinutes() - 25), 0, 0);
+    if (coupon && !bCust.marketerId) bCust.marketerId = coupon.marketerId;
+    orders.push({
+      id: uid(), number: no++, source: 'shop', channel: 'app', buyerId: buyer.id, createdBy: buyer.id, customerId: bCust.id,
+      couponId: coupon ? coupon.id : '', couponCode: coupon ? coupon.code : '', marketerId: coupon ? coupon.marketerId : '',
+      lines, items: lines.map(l => l.name + ' × ' + l.qty).join('، '), subtotal, discount: calc.discount, total: calc.total, commission: calc.commission, commissionRate: calc.rate,
+      status, buyerName: buyer.name, buyerPhone: buyer.phone, buyerCity: buyer.city, buyerAddress: buyer.address, note: '',
+      payBank: 'bok', transferRef: String(Math.floor(1e9 + rnd() * 8.9e9)) + String(no), transferAt: when.toISOString(),
+      createdAt: when.toISOString(), submittedAt: when.toISOString(), updatedAt: when.toISOString(), ...(status === 'completed' ? { verifiedAt: new Date(+when + 2 * 36e5).toISOString() } : {})
+    });
+  };
+  const saraCode = coupons.find(c => c.marketerId === users[0].id && !c.minOrder && !c.campaignId && !(c.expiresAt && +new Date(c.expiresAt) < +now));
+  shopOrder(9, [['عطر فاخر 85 مل', 1], ['مبخرة كهربائية', 1]], 'completed', saraCode);
+  shopOrder(4, [['سماعات لاسلكية', 1]], 'completed', null);
+  shopOrder(0, [['ساعة ذكية Pro', 1], ['شاحن سريع 65 واط', 2], ['تغليف هدايا فاخر', 1]], 'pending', saraCode);
+
   const stockMoves = [];
   for (const p of goods) {
-    const taken = orders.filter(o => o.productId === p.id && (o.status === 'pending' || o.status === 'completed')).reduce((a, o) => a + o.qty, 0);
+    const taken = orders.filter(o => o.status === 'pending' || o.status === 'completed').reduce((a, o) => a + StockCore.qtyFor(o, p.id), 0);
     const total = taken + p._left, first = Math.max(p.reorderQty, Math.ceil(total * 0.6));
     const sup = suppliers.find(u => u.id === p.supplierId);
     stockMoves.push({ id: uid(), productId: p.id, supplierId: p.supplierId, type: 'restock', qty: first, note: 'الدفعة الأولى', by: sup.id, byName: sup.name, at: addDays(now, -90).toISOString() });
@@ -150,7 +180,7 @@ async function seedDemo() {
 
   users.forEach(u => delete u.weight);
   const stamp = x => { x.updatedAt = x.updatedAt || nowISO(); x.createdAt = x.createdAt || nowISO(); return x; };
-  users.push(...suppliers);
+  users.push(...suppliers, buyer);
   await DB.bulkPut('users', users.map(stamp)); S.data.users.push(...users);
   for (const [k, arr] of [['products', products], ['stockMoves', stockMoves], ['coupons', coupons], ['customers', customers], ['orders', orders], ['payouts', payouts], ['campaigns', camps]]) {
     await DB.bulkPut(k, arr.map(stamp)); S.data[k] = arr;

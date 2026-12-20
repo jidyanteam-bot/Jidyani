@@ -14,7 +14,7 @@ const ReceiptCore = require('./lib/receipt-core');
 const StockCore = require('./lib/stock-core');
 const { createPush } = require('./lib/push');
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const PORT = +process.env.PORT || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -35,7 +35,8 @@ const ORDER_STATUS = ['completed', 'pending', 'refunded', 'rejected'];
 const CODE_RE = /^[A-Z0-9]{7}$/;
 const USER_RE = /^[a-z0-9_.]{3,20}$/;
 const MIN_PW = 6;
-const ROLES_ALL = ['admin', 'marketer', 'supplier'];
+const ROLES_ALL = ['admin', 'marketer', 'supplier', 'buyer'];
+const SHOP_PAY_DEFAULT = { bank: 'bok', bankName: 'بنك الخرطوم — بنكك', account: '2601284', holder: 'سامر عوض الماحي', branch: 'الكدرو', note: '' };
 const PRODUCT_IMG_MAX = 6, PRODUCT_IMG_BYTES = 4 * 1024 * 1024;
 
 /* ---------------- Storage ---------------- */
@@ -110,7 +111,7 @@ const kvSet = (k, v) => Q.kvSet.run(k, v);
 
 const mem = Object.fromEntries(STORES.map(s => [s, new Map()]));
 for (const r of db.prepare('SELECT store, id, data FROM records WHERE deleted = 0').all()) if (mem[r.store]) mem[r.store].set(r.id, JSON.parse(r.data));
-const defaultMeta = () => ({ id: 'settings', company: '', currency: 'USD', defaultDiscount: 10, defaultCommission: 10, allowSignup: true, nextOrderNo: 10001, demo: false, saleRules: { minAmount: 0, maxAmount: 0, maxDays: 7, dailyLimit: 0, requireReceipt: true }, receiptAccounts: '' });
+const defaultMeta = () => ({ id: 'settings', company: '', currency: 'USD', defaultDiscount: 10, defaultCommission: 10, allowSignup: true, nextOrderNo: 10001, demo: false, saleRules: { minAmount: 0, maxAmount: 0, maxDays: 7, dailyLimit: 0, requireReceipt: true }, receiptAccounts: '', shopOpen: true, shopPay: { ...SHOP_PAY_DEFAULT } });
 let meta = Object.assign(defaultMeta(), JSON.parse(kvGet('meta') || '{}'));
 let rev = Math.max(db.prepare('SELECT MAX(rev) AS m FROM records').get().m || 0, +kvGet('rev') || 0);
 
@@ -161,12 +162,12 @@ let stockNotes = [], flushing = false, quietStock = false;
 function touchStock(store, prev, rec) {
   if (flushing) return;
   if (store === 'orders') {
-    if (prev && prev.productId) dirtyStock.add(prev.productId);
-    if (rec && rec.productId) {
-      dirtyStock.add(rec.productId);
-      const p = mem.products.get(rec.productId);
-      if (!quietStock && p && p.supplierId && rec.status === 'completed' && (!prev || prev.status !== 'completed'))
-        stockNotes.push([p.supplierId, 'sold', { name: p.name, q: StockCore.qtyOf(rec), amount: fmtAmt((+rec.unitPrice || 0) * StockCore.qtyOf(rec)) }, 'product:' + p.id]);
+    for (const id of StockCore.productIds(prev)) dirtyStock.add(id);
+    const sold = rec && rec.status === 'completed' && (!prev || prev.status !== 'completed');
+    for (const l of StockCore.linesOf(rec)) {
+      dirtyStock.add(l.productId);
+      const p = mem.products.get(l.productId);
+      if (!quietStock && sold && p && p.supplierId) stockNotes.push([p.supplierId, 'sold', { name: p.name, q: l.qty, amount: fmtAmt(l.unitPrice * l.qty) }, 'product:' + p.id]);
     }
   } else if (store === 'stockMoves') { const m = rec || prev; if (m && m.productId) dirtyStock.add(m.productId); }
   else if (store === 'products' && rec) dirtyStock.add(rec.id);
@@ -174,7 +175,7 @@ function touchStock(store, prev, rec) {
 function flushStock() {
   if (!dirtyStock.size) return;
   const ids = new Set(dirtyStock); dirtyStock.clear();
-  const t = StockCore.tally([...mem.orders.values()].filter(o => ids.has(o.productId)), [...mem.stockMoves.values()].filter(m => ids.has(m.productId)));
+  const t = StockCore.tally([...mem.orders.values()].filter(o => StockCore.productIds(o).some(id => ids.has(id))), [...mem.stockMoves.values()].filter(m => ids.has(m.productId)));
   flushing = true;
   try {
     for (const id of ids) {
@@ -268,11 +269,22 @@ function scopeFor(user) {
   if (user.role === 'admin') return { see: () => true, clean: (s, r) => s === 'users' ? sanitizeUser(r) : r };
   if (user.role === 'supplier') {
     const me = user.id, mine = new Set([...mem.products.values()].filter(p => p.supplierId === me).map(p => p.id));
-    const see = (s, r) => s === 'users' ? r.id === me : s === 'products' ? r.supplierId === me : (s === 'stockMoves' || s === 'orders') ? mine.has(r.productId) : false;
-    // a supplier sees how much of their stock moved, never the buyer, marketer or commission
+    const see = (s, r) => s === 'users' ? r.id === me : s === 'products' ? r.supplierId === me : s === 'stockMoves' ? mine.has(r.productId) : s === 'orders' ? StockCore.productIds(r).some(id => mine.has(id)) : false;
+    // a supplier sees how much of their stock moved (their own lines only), never the buyer, marketer or commission
     const clean = (s, r) => s === 'users' ? sanitizeUser(r)
-      : s === 'orders' ? { id: r.id, number: r.number, productId: r.productId, qty: StockCore.qtyOf(r), unitPrice: r.unitPrice, status: r.status, createdAt: r.createdAt, submittedAt: r.submittedAt, updatedAt: r.updatedAt }
+      : s === 'orders' ? { id: r.id, number: r.number, lines: StockCore.linesOf(r).filter(l => mine.has(l.productId)).map(l => ({ productId: l.productId, qty: l.qty, unitPrice: l.unitPrice })), source: r.source === 'shop' ? 'shop' : 'marketer', status: r.status, createdAt: r.createdAt, submittedAt: r.submittedAt, updatedAt: r.updatedAt }
       : r;
+    return { see, clean };
+  }
+  if (user.role === 'buyer') {
+    const me = user.id;
+    const see = (s, r) => s === 'users' ? r.id === me : s === 'products' ? productListed(r) : s === 'orders' ? r.buyerId === me : false;
+    const clean = (s, r) => {
+      if (s === 'users') return sanitizeUser(r);
+      if (s === 'products') { const { cost, supplierNote, supplierId, received, reserved, soldValue, ...p } = r; return p; }
+      if (s === 'orders') return buyerOrder(r);
+      return r;
+    };
     return { see, clean };
   }
   const me = user.id, full = can(user, 'viewCustomers');
@@ -294,8 +306,17 @@ function scopeFor(user) {
   return { see, clean };
 }
 const publicMeta = () => ({ company: meta.company, currency: meta.currency, allowSignup: !!meta.allowSignup, demo: !!meta.demo });
+/* what a buyer sees of an order: no marketer, commission or internal receipt checks */
+function buyerOrder(r) {
+  const keep = ['id', 'number', 'lines', 'items', 'subtotal', 'discount', 'total', 'couponCode', 'status', 'rejectReason', 'createdAt', 'submittedAt', 'updatedAt', 'verifiedAt', 'buyerId', 'buyerName', 'buyerPhone', 'buyerAddress', 'buyerCity', 'note', 'payBank', 'transferRef', 'transferAt', 'receiptId', 'source'];
+  const o = Object.fromEntries(keep.filter(k => k in r).map(k => [k, r[k]]));
+  if (Array.isArray(o.lines)) o.lines = o.lines.map(l => ({ productId: l.productId, name: l.name, qty: l.qty, unitPrice: l.unitPrice }));
+  return o;
+}
+const shopPay = () => Object.assign({}, SHOP_PAY_DEFAULT, meta.shopPay);
 function metaFor(user) {
   if (user.role === 'admin') return meta;
+  if (user.role === 'buyer') { const R = meta.saleRules || {}; return { id: 'settings', company: meta.company, currency: meta.currency, demo: !!meta.demo, shopPay: shopPay(), saleRules: { maxDays: R.maxDays || 7, requireReceipt: R.requireReceipt !== false } }; }
   const { nextOrderNo, ...m } = meta; return m;
 }
 /* a product marketers can sell: active, and its supplier (if any) is active */
@@ -374,14 +395,26 @@ async function adminPut(user, store, id, body) {
   if (store === 'stockMoves') throw E(400, 'useStockRoute');
   if (store === 'orders') {
     if (!ORDER_STATUS.includes(rec.status)) throw E(400, 'invalid');
-    if (rec.productId) {
+    if (Array.isArray(rec.lines) && rec.lines.length) { // a cart order from the shop: every line is checked
+      delete rec.productId; delete rec.qty; delete rec.unitPrice;
+      rec.lines = rec.lines.slice(0, 50).map(l => {
+        const p = mem.products.get(String(l && l.productId));
+        if (!p) throw E(400, 'c_product');
+        return { productId: p.id, name: str(l.name || p.name, 200), qty: Math.max(1, Math.floor(+l.qty || 1)), unitPrice: l.unitPrice == null || l.unitPrice === '' ? +p.price || 0 : +l.unitPrice || 0, supplierId: p.supplierId || '' };
+      });
+      if (StockCore.effect(rec)) for (const id of StockCore.productIds(rec)) {
+        const p = mem.products.get(id);
+        if (!StockCore.canTake(p, StockCore.qtyFor(rec, id), prev)) throw E(409, 'c_stock', { available: p.available, name: p.name });
+      }
+    } else if (rec.productId) {
+      delete rec.lines;
       const p = mem.products.get(rec.productId);
       if (!p) throw E(400, 'c_product');
       rec.qty = Math.max(1, Math.floor(+rec.qty || 1));
       if (rec.unitPrice == null || rec.unitPrice === '') rec.unitPrice = +p.price || 0;
       rec.supplierId = p.supplierId || '';
       if (StockCore.effect(rec) && !StockCore.canTake(p, rec.qty, prev)) throw E(409, 'c_stock', { available: p.available });
-    } else { delete rec.qty; delete rec.unitPrice; delete rec.supplierId; }
+    } else { delete rec.qty; delete rec.unitPrice; delete rec.supplierId; delete rec.lines; }
     rec.transferRef = normRef(rec.transferRef);
     if (rec.transferRef && rec.status !== 'rejected' && refTaken(rec.transferRef, rec.payBank, id)) throw E(409, 'c_refDup');
     return inTx(() => {
@@ -422,7 +455,8 @@ function removeRecord(user, store, id) {
   if (!prev) return;
   if (store === 'products') return removeProduct(user, prev);
   if (user.role !== 'admin') {
-    if (!(store === 'orders' && user.role === 'marketer' && prev.marketerId === user.id && prev.createdBy === user.id && prev.status === 'pending')) throw E(403, 'noPermission');
+    const own = store === 'orders' && prev.status === 'pending' && ((user.role === 'marketer' && prev.marketerId === user.id && prev.createdBy === user.id) || (user.role === 'buyer' && prev.buyerId === user.id));
+    if (!own) throw E(403, 'noPermission');
     return inTx(() => { delRec(store, id); Q.rcDelOrder.run(id); });
   }
   if (store === 'users' && id === user.id) throw E(400, 'cannotDeleteSelf');
@@ -451,7 +485,7 @@ function productPut(user, id, body) {
     ...(prev || { received: 0, reserved: 0, sold: 0, soldValue: 0, available: 0, stockState: 'out', images: [] }),
     id, supplierId, name, sku: str(body.sku, 40).trim(), category: str(body.category, 60).trim(),
     kind: body.kind === 'service' ? 'service' : 'product', unit: str(body.unit, 20).trim(),
-    price: Math.round(num(body.price) * 100) / 100, cost: Math.round(num(body.cost) * 100) / 100,
+    price: Math.round(num(body.price) * 100) / 100, cost: Math.round(num(body.cost) * 100) / 100, compareAt: num(body.compareAt) > num(body.price) ? Math.round(num(body.compareAt) * 100) / 100 : 0,
     description: str(body.description, 2000), specs,
     reorderLevel: int(body.reorderLevel, 0, 1e6), reorderQty: int(body.reorderQty, 0, 1e6),
     trackStock: body.trackStock !== false, active: body.active !== false,
@@ -466,7 +500,7 @@ function productPut(user, id, body) {
 }
 function removeProduct(user, p) {
   if (user.role !== 'admin' && !(user.role === 'supplier' && p.supplierId === user.id)) throw E(403, 'noPermission');
-  if ([...mem.orders.values()].some(o => o.productId === p.id)) throw E(409, 'productInUse');
+  if ([...mem.orders.values()].some(o => StockCore.productIds(o).includes(p.id))) throw E(409, 'productInUse');
   inTx(() => { for (const m of [...mem.stockMoves.values()]) if (m.productId === p.id) delRec('stockMoves', m.id); delRec('products', p.id); Q.piDelProduct.run(p.id); });
 }
 const ownsProduct = (user, p) => p && (user.role === 'admin' || (user.role === 'supplier' && p.supplierId === user.id));
@@ -555,7 +589,8 @@ function sniffImage(buf) {
   if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
   return null;
 }
-const receiptOpts = () => ({ accounts: meta.receiptAccounts, refTaken: (ref, bank) => refTaken(ref, bank) });
+const receiptAccounts = () => [meta.receiptAccounts, shopPay().account].filter(Boolean).join(',');
+const receiptOpts = (exceptId) => ({ accounts: receiptAccounts(), refTaken: (ref, bank) => refTaken(ref, bank, exceptId) });
 setInterval(() => Q.rcPurge.run(Date.now() - 24 * 3600e3), 3600e3).unref();
 
 /* ---------------- Push notifications to marketers (Marketer Pro app) ---------------- */
@@ -569,7 +604,8 @@ const PUSH_TEXT = {
     payout: 'تم صرف {amount} لك', rules: 'تغيّرت شروط قبول الطلبات', perms: 'تغيّرت صلاحياتك في التطبيق', receipt: 'تمت مراجعة إشعار الطلب #{n}',
     suspended: 'تم إيقاف حسابك مؤقتاً', activated: 'تم تفعيل حسابك',
     titleS: 'المورد برو', sold: 'بيع {q} من «{name}» بقيمة {amount}', lowStock: 'المخزون شارف على النهاية: «{name}» بقي منه {n} (حد إعادة الطلب {level}). زوّد الكمية.',
-    outOfStock: 'نفد المخزون: «{name}». زوّد الكمية ليعود متاحاً للبيع.', productOff: 'أوقفت الإدارة عرض «{name}»', productOn: 'أعادت الإدارة عرض «{name}»'
+    outOfStock: 'نفد المخزون: «{name}». زوّد الكمية ليعود متاحاً للبيع.', productOff: 'أوقفت الإدارة عرض «{name}»', productOn: 'أعادت الإدارة عرض «{name}»',
+    titleB: 'متجر برو', bConfirmed: 'تم تأكيد طلبك #{n} بقيمة {amount}. شكراً لتسوقك معنا!', bRejected: 'تعذّر تأكيد طلبك #{n}: {reason}', bRefunded: 'تم استرجاع مبلغ طلبك #{n}', bReview: 'طلبك #{n} قيد المراجعة من جديد'
   },
   en: {
     title: 'Marketer Pro', approved: 'Your order #{n} for {amount} was approved. Your commission: {commission}', rejected: 'Your order #{n} was rejected: {reason}', refunded: 'Order #{n} was refunded',
@@ -579,7 +615,8 @@ const PUSH_TEXT = {
     payout: '{amount} was paid out to you', rules: 'The order acceptance rules changed', perms: 'Your app permissions changed', receipt: 'Receipt of order #{n} reviewed',
     suspended: 'Your account was suspended', activated: 'Your account was activated',
     titleS: 'Supplier Pro', sold: '{q} of "{name}" sold for {amount}', lowStock: 'Running low: "{name}" has {n} left (reorder level {level}). Restock it.',
-    outOfStock: 'Out of stock: "{name}". Restock it to make it sellable again.', productOff: 'The company stopped listing "{name}"', productOn: 'The company listed "{name}" again'
+    outOfStock: 'Out of stock: "{name}". Restock it to make it sellable again.', productOff: 'The company stopped listing "{name}"', productOn: 'The company listed "{name}" again',
+    titleB: 'Shop Pro', bConfirmed: 'Your order #{n} for {amount} is confirmed. Thank you for shopping with us!', bRejected: 'Your order #{n} could not be confirmed: {reason}', bRefunded: 'Order #{n} was refunded', bReview: 'Your order #{n} is under review again'
   }
 };
 const fmtAmt = v => `${(Math.round((+v || 0) * 100) / 100).toLocaleString('en-US')} ${meta.currency || ''}`.trim();
@@ -589,14 +626,19 @@ function notifyUser(userId, key, p = {}, go = '') {
   for (const r of Q.ptOf.all(userId)) (byLang[r.lang === 'en' ? 'en' : 'ar'] ||= []).push(r.token);
   for (const [lang, tokens] of Object.entries(byLang)) {
     const T = PUSH_TEXT[lang], u = mem.users.get(userId);
-    push.send(tokens, u && u.role === 'supplier' ? T.titleS : T.title, T[key].replace(/\{(\w+)\}/g, (_, k) => p[k] ?? ''), { go });
+    push.send(tokens, u && u.role === 'supplier' ? T.titleS : u && u.role === 'buyer' ? T.titleB : T.title, T[key].replace(/\{(\w+)\}/g, (_, k) => p[k] ?? ''), { go });
   }
 }
 /* what changed for a marketer after an admin write: mirrors the in-app updates feed */
 function pushForChange(store, prev, rec) {
   if (!push.enabled) return;
   if (store === 'orders') {
-    const o = rec || prev, mid = o && o.marketerId; if (!mid) return;
+    const o = rec || prev;
+    if (o && o.buyerId && prev && rec && prev.status !== rec.status) { // the shopper who placed it
+      const k = { completed: 'bConfirmed', rejected: 'bRejected', refunded: 'bRefunded', pending: 'bReview' }[rec.status];
+      if (k) notifyUser(o.buyerId, k, { n: String(rec.number || ''), amount: fmtAmt(rec.total), reason: rec.rejectReason || '—' }, 'sorder:' + o.id);
+    }
+    const mid = o && o.marketerId; if (!mid) return;
     const n = String(o.number || ''), go = 'order:' + o.id;
     if (!rec) { if (!(prev.createdBy === mid && prev.status === 'pending')) notifyUser(mid, 'orderRemoved', { n }, '#/mysales'); return; }
     if (!prev || prev.marketerId !== mid) { if (rec.createdBy !== mid) notifyUser(mid, 'newOrder', { n, amount: fmtAmt(rec.total) }, go); return; }
@@ -650,6 +692,13 @@ async function applyBulk(user, body) {
           const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(r.receiptImage);
           if (m) { const buf = Buffer.from(m[2], 'base64'), rid = r.receiptId || uid(); Q.rcNew.run(rid, r.createdBy || user.id, m[1], buf, r.receiptHash || crypto.createHash('sha256').update(buf).digest('hex'), Date.now()); Q.rcLink.run(r.id, rid); if (r.receiptData) Q.rcSetEx.run(JSON.stringify(r.receiptData), null, rid); r.receiptId = rid; }
           delete r.receiptImage;
+        }
+        if (s === 'products' && r.imageData && typeof r.imageData === 'object') { // on-device product pictures move into their own table
+          for (const [pid, url] of Object.entries(r.imageData)) {
+            const m = typeof url === 'string' && /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(url);
+            if (m && (r.images || []).includes(pid)) { Q.piDel.run(pid); Q.piNew.run(pid, r.id, r.supplierId || user.id, m[1], Buffer.from(m[2], 'base64'), Date.now()); }
+          }
+          delete r.imageData;
         }
         if (s === 'coupons') { r.code = normCode(r.code); if (!CODE_RE.test(r.code) || codeTaken(r.code, r.id)) throw E(409, 'codeTaken', { code: r.code }); }
         writeRec(s, r);
@@ -804,7 +853,8 @@ route('GET', '/api/sync', ({ auth, url }) => {
 route('PUT', '/api/data/:store/:id', async ({ auth, body, params, ip }) => {
   if (!STORES.includes(params.store)) throw E(404, 'notFound');
   const id = decodeURIComponent(params.id);
-  if (!id || id.length > 100) throw E(400, 'invalid');
+  // ids end up in HTML attributes on every device: letters, digits and - _ . : only
+  if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(id)) throw E(400, 'invalid');
   const before = mem[params.store].get(id);
   const r = auth.user.role === 'admin' ? await adminPut(auth.user, params.store, id, body) : marketerPut(auth.user, params.store, id, body);
   audit(auth.user, 'put', params.store, id, ip);
@@ -826,6 +876,8 @@ route('PUT', '/api/meta', ({ auth, body, ip }) => {
   const { nextOrderNo, rev: _r, id, ...m } = body;
   if (m.saleRules) m.saleRules = { minAmount: Math.max(0, +m.saleRules.minAmount || 0), maxAmount: Math.max(0, +m.saleRules.maxAmount || 0), maxDays: Math.min(90, Math.max(1, +m.saleRules.maxDays || 7)), dailyLimit: Math.max(0, +m.saleRules.dailyLimit || 0), requireReceipt: m.saleRules.requireReceipt !== false };
   if ('receiptAccounts' in m) m.receiptAccounts = str(m.receiptAccounts, 500);
+  if (m.shopPay) m.shopPay = { bank: PAY_BANKS.includes(m.shopPay.bank) ? m.shopPay.bank : 'bok', bankName: str(m.shopPay.bankName, 80), account: str(m.shopPay.account, 40).trim(), holder: str(m.shopPay.holder, 120).trim(), branch: str(m.shopPay.branch, 80).trim(), note: str(m.shopPay.note, 300) };
+  if ('shopOpen' in m) m.shopOpen = m.shopOpen !== false;
   const rulesBefore = JSON.stringify(meta.saleRules || {});
   inTx(() => { meta = Object.assign(meta, m, { id: 'settings' }); saveMeta(); });
   audit(auth.user, 'meta', null, null, ip);
@@ -837,7 +889,7 @@ route('PUT', '/api/meta', ({ auth, body, ip }) => {
 /* Upload a payment receipt: stored, checked for reuse, then read by Claude */
 route('POST', '/api/receipts', async ({ auth, body, ip }) => {
   const u = auth.user;
-  if (u.role !== 'admin' && !can(u, 'recordSales')) throw E(403, 'noPermission');
+  if (u.role !== 'admin' && u.role !== 'buyer' && !can(u, 'recordSales')) throw E(403, 'noPermission');
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image || ''));
   if (!m) throw E(400, 'receiptBadImage');
   const buf = Buffer.from(m[2], 'base64');
@@ -885,7 +937,7 @@ route('POST', '/api/receipts/:id/read', async ({ auth, params, ip }) => {
   const o = r.order_id && mem.orders.get(r.order_id);
   let order = null;
   if (o) {
-    const cmp = ReceiptCore.compare(extracted, { transferRef: o.transferRef, payBank: o.payBank, amount: o.total, transferAt: o.transferAt || o.createdAt }, { accounts: meta.receiptAccounts, refTaken: (ref, bank) => refTaken(ref, bank, o.id) });
+    const cmp = ReceiptCore.compare(extracted, { transferRef: o.transferRef, payBank: o.payBank, amount: o.total, transferAt: o.transferAt || o.createdAt }, receiptOpts(o.id));
     order = inTx(() => writeRec('orders', { ...o, receiptData: extracted, receiptCheck: cmp.status, receiptChecks: cmp.checks, receiptAiError: '', updatedAt: nowISO() }));
     pushForChange('orders', o, order);
   }
@@ -929,6 +981,130 @@ route('POST', '/api/sales', ({ auth, body, ip }) => {
   inTx(() => { order.number = meta.nextOrderNo++; saveMeta(); writeRec('customers', customer); writeRec('orders', order); if (rc) Q.rcLink.run(order.id, rc.id); });
   audit(u, 'sale', 'orders', order.id, ip, { ref: r.ref, amount: order.total, receipt: order.receiptCheck || 'none' });
   return { order, customer, rev };
+});
+
+/* ---------------- Shop Pro: buyers order straight from the catalog ---------------- */
+function orderTotals(subtotal, coupon) {
+  subtotal = round2(subtotal);
+  if (!coupon) return { subtotal, discount: 0, total: subtotal, commission: 0, rate: 0 };
+  const discount = Math.min(round2(coupon.discountType === 'fixed' ? +coupon.discountValue : subtotal * (+coupon.discountValue / 100)), subtotal);
+  const total = round2(subtotal - discount), m = mem.users.get(coupon.marketerId);
+  const rate = coupon.commissionRate !== '' && coupon.commissionRate != null ? +coupon.commissionRate : (m ? +m.commissionRate || 0 : 0);
+  return { subtotal, discount, total, commission: round2(total * rate / 100), rate };
+}
+/* a discount code as the buyer may use it: active, and the order is above its minimum */
+function shopCoupon(code, subtotal) {
+  code = normCode(code);
+  if (!code) return { coupon: null };
+  const c = [...mem.coupons.values()].find(x => x.code === code);
+  if (!c) return { error: 'couponNotFound' };
+  const st = couponState(c);
+  if (st !== 'active') return { error: st === 'expired' ? 'couponExpired' : st === 'exhausted' ? 'couponExhausted' : 'couponInactive' };
+  if (c.minOrder && subtotal < c.minOrder) return { error: 'couponMin', data: { v: fmtAmt(c.minOrder) } };
+  return { coupon: c };
+}
+/* cart lines: each product listed, quantities valid and in stock */
+function shopLines(raw) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 30) throw E(400, 'cartEmpty');
+  const merged = new Map();
+  for (const l of raw) {
+    const id = String(l && l.productId || ''), q = Math.floor(+(l && l.qty) || 0);
+    if (!(q >= 1 && q <= 1000)) throw E(400, 'c_qty');
+    merged.set(id, (merged.get(id) || 0) + q);
+  }
+  return [...merged].map(([id, qty]) => {
+    const p = mem.products.get(id);
+    if (!productListed(p)) throw E(409, 'productGone', { name: p ? p.name : '' });
+    if (!StockCore.canTake(p, qty)) throw E(409, 'c_stock', { name: p.name, n: Math.max(0, p.available || 0) });
+    return { productId: p.id, name: p.name, qty, unitPrice: +p.price || 0, supplierId: p.supplierId || '' };
+  });
+}
+
+route('POST', '/api/shop/register', async ({ body, ip }) => {
+  if (meta.shopOpen === false) throw E(403, 'signupClosed');
+  if (throttled(ip, '#shopreg')) throw E(429, 'tooManyAttempts');
+  failed(ip, '#shopreg');
+  const phone = String(body.phone || '').replace(/[^\d+]/g, '');
+  const username = String(body.username || phone.replace(/\D/g, '')).trim().toLowerCase();
+  if (!USER_RE.test(username)) throw E(400, 'usernameInvalid');
+  if ([...mem.users.values()].some(u => u.username === username)) throw E(409, 'usernameTaken');
+  if (String(body.password || '').length < MIN_PW) throw E(400, 'passwordShort');
+  const name = str(body.name, 120).trim().replace(/\s+/g, ' ');
+  if (name.length < 2) throw E(400, 'invalid');
+  const t = nowISO();
+  const u = { id: uid(), role: 'buyer', name, username, phone: str(phone, 40), email: str(body.email, 120), city: str(body.city, 80), address: str(body.address, 300), status: 'active', createdAt: t, updatedAt: t };
+  inTx(() => writeRec('users', u));
+  await setPassword(u.id, String(body.password));
+  audit(u, 'register', 'users', u.id, ip, { role: 'buyer' });
+  return { token: newSession(u.id, ip), user: sanitizeUser(u) };
+}, { public: true });
+
+/* check a discount code against the cart: wrong guesses count like failed sign-ins */
+route('POST', '/api/shop/coupon', ({ auth, body, ip }) => {
+  if (auth.user.role !== 'buyer') throw E(403, 'noPermission');
+  if (throttled(ip, '#coupon:' + auth.user.id)) throw E(429, 'tooManyAttempts');
+  const lines = shopLines(body.lines);
+  const sub = lines.reduce((n, l) => n + l.unitPrice * l.qty, 0);
+  const r = shopCoupon(body.code, sub);
+  if (r.error) { failed(ip, '#coupon:' + auth.user.id); throw E(r.error === 'couponNotFound' ? 404 : 409, r.error, r.data); }
+  if (!r.coupon) throw E(400, 'couponNotFound');
+  const tt = orderTotals(sub, r.coupon);
+  return { code: r.coupon.code, discountType: r.coupon.discountType, discountValue: +r.coupon.discountValue, subtotal: tt.subtotal, discount: tt.discount, total: tt.total };
+});
+
+route('POST', '/api/shop/orders', ({ auth, body, ip }) => {
+  const u = auth.user;
+  if (u.role !== 'buyer') throw E(403, 'noPermission');
+  const R = Object.assign({ maxDays: 7, requireReceipt: true }, meta.saleRules), pay = shopPay();
+  const lines = shopLines(body.lines);
+  const sub = lines.reduce((n, l) => n + l.unitPrice * l.qty, 0);
+  const cr = shopCoupon(body.code, sub);
+  if (cr.error) throw E(409, cr.error, cr.data);
+  const tt = orderTotals(sub, cr.coupon);
+  const fail = [];
+  const name = str(body.name, 120).trim().replace(/\s+/g, ' '), address = str(body.address, 300).trim(), phone = str(body.phone, 40).trim();
+  if (name.length < 2) fail.push('c_buyer');
+  if (address.length < 8) fail.push('c_address');
+  if (phone.replace(/\D/g, '').length < 7) fail.push('c_phone');
+  const bank = PAY_BANKS.includes(body.payBank) ? body.payBank : pay.bank;
+  const ref = normRef(body.transferRef);
+  if (!/^[A-Z0-9]{6,24}$/.test(ref) || refTaken(ref, bank)) fail.push('c_ref');
+  const at = +new Date(body.transferAt);
+  if (!isFinite(at) || at > Date.now() + 5 * 60e3 || Date.now() - at > R.maxDays * 864e5) fail.push('c_date');
+  let rc = null, cmp = null;
+  if (body.receiptId) {
+    rc = Q.rcGet.get(String(body.receiptId));
+    if (!rc || rc.user_id !== u.id || (rc.order_id && mem.orders.has(rc.order_id))) fail.push('c_receipt');
+    else if (Q.rcBySha.all(rc.sha256).some(x => x.id !== rc.id && x.order_id && mem.orders.has(x.order_id))) fail.push('c_receipt');
+    else if (rc.extracted) {
+      cmp = ReceiptCore.compare(JSON.parse(rc.extracted), { transferRef: ref, payBank: bank, amount: tt.total, transferAt: new Date(at).toISOString() }, receiptOpts());
+      if (cmp.status === 'invalid') fail.push('c_receipt');
+      else if (cmp.status === 'mismatch' && !body.manualReview) fail.push('c_receiptMatch');
+    }
+  } else if (R.requireReceipt) fail.push('c_receipt');
+  if (fail.length) throw E(422, 'conditionsNotMet', { failed: fail, receiptChecks: cmp ? cmp.checks : undefined });
+  const t = nowISO(), when = new Date(at).toISOString();
+  // one customer record per buyer: first discount code used decides which marketer brought them
+  let customer = [...mem.customers.values()].find(c => c.userId === u.id);
+  customer = { ...(customer || { id: uid(), userId: u.id, createdAt: t, marketerId: cr.coupon ? cr.coupon.marketerId : '' }), name, phone, city: str(body.city, 80), address, email: u.email || '', updatedAt: t };
+  const c = cr.coupon;
+  const order = {
+    id: uid(), source: 'shop', channel: 'app', buyerId: u.id, createdBy: u.id, customerId: customer.id,
+    couponId: c ? c.id : '', couponCode: c ? c.code : '', marketerId: c ? c.marketerId : '',
+    lines, items: lines.map(l => `${l.name} × ${l.qty}`).join('، '),
+    subtotal: tt.subtotal, discount: tt.discount, total: tt.total, commission: tt.commission, commissionRate: tt.rate,
+    status: 'pending', createdAt: t, submittedAt: t, updatedAt: t, note: str(body.note, 300),
+    buyerName: name, buyerPhone: phone, buyerAddress: address, buyerCity: str(body.city, 80),
+    payBank: bank, transferRef: ref, transferAt: when
+  };
+  if (rc) Object.assign(order, {
+    receiptId: rc.id, receiptHash: rc.sha256, receiptCheck: cmp ? cmp.status : 'unverified', receiptChecks: cmp ? cmp.checks : [],
+    receiptData: rc.extracted ? JSON.parse(rc.extracted) : null, receiptAiError: rc.ai_error || ''
+  });
+  inTx(() => { order.number = meta.nextOrderNo++; saveMeta(); writeRec('customers', customer); writeRec('orders', order); if (rc) Q.rcLink.run(order.id, rc.id); });
+  pushForChange('orders', null, order); // the marketer whose code was used
+  audit(u, 'shopOrder', 'orders', order.id, ip, { ref, amount: order.total, lines: lines.length, code: order.couponCode });
+  return { order: buyerOrder(order), rev };
 });
 
 /* Stock movement: a restock (+) or a correction (+/-) by the product's supplier or the admin */
@@ -1065,7 +1241,7 @@ async function seedDemoServer() {
   for (const s of Object.keys(j.data)) for (const r of j.data[s]) for (const k of Object.keys(r)) r[k] = move(r[k]);
   const m = Object.assign(j.data.meta[0], { demo: true });
   await applyBulk({ id: 'setup', role: 'admin' }, { clear: STORES, put: j.data, meta: m });
-  console.log('Demo mode: sample company loaded. Admin: admin / admin123 · marketers: sara_ahmed, mo_ali · suppliers: amal_supply, tech_zone / 123456');
+  console.log('Demo mode: sample company loaded. Admin: admin / admin123 · marketers: sara_ahmed, mo_ali · suppliers: amal_supply, tech_zone · buyer: hiba_shop / 123456');
 }
 
 (async () => {

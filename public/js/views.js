@@ -328,6 +328,7 @@ VIEWS.more = () => {
   const items = isAdmin()
     ? [['coupons', 'ticket'], ['suppliers', 'truck'], ['customers', 'user'], ['campaigns', 'megaphone'], ['payouts', 'wallet'], ['reports', 'chart'], ['ai', 'ai'], ['settings', 'settings']]
     : role === 'supplier' ? [['sproducts', 'package'], ['ssales', 'cart'], ['settings', 'settings']]
+    : role === 'buyer' ? [['shop', 'storefront'], ['sorders', 'invoice'], ['favorites', 'heart'], ['settings', 'settings']]
     : [['mycodes', 'ticket'], ['reports', 'chart', 'viewReports'], ['ai', 'ai', 'aiInsights'], ['settings', 'settings']].filter(x => !x[2] || can(x[2]));
   return {
     title: t('nav_more'),
@@ -338,7 +339,7 @@ VIEWS.more = () => {
   };
 };
 
-const ACCENTS = { violet: ['#7b6dff', '#4c3bd6'], blue: ['#1d4ed8', '#172f74'], red: ['#ef4444', '#7f1d1d'], green: ['#10b981', '#064e3b'], pink: ['#ec4899', '#831843'], gold: ['#e0b23c', '#7a5608'], black: ['#3f3f46', '#09090b'] };
+const ACCENTS = { violet: ['#7b6dff', '#4c3bd6'], blue: ['#1d4ed8', '#172f74'], red: ['#ef4444', '#7f1d1d'], green: ['#10b981', '#064e3b'], pink: ['#ec4899', '#831843'], gold: ['#e0b23c', '#7a5608'], teal: ['#0d9488', '#134e4a'], black: ['#3f3f46', '#09090b'] };
 VIEWS.settings = () => {
   const seg = (key, vals, cur, act) => `<div class="seg">${vals.map(v => `<button class="${cur === v ? 'active' : ''}" data-act="${act}" data-id="${v}">${t(key + v)}</button>`).join('')}</div>`;
   const admin = isAdmin();
@@ -368,6 +369,7 @@ VIEWS.settings = () => {
         ${item('changePassword', 'lock', t('changePassword'))}
         ${!admin && !Remote.on ? '' : item('serverSheet', 'globe', t('serverMode'), Remote.on ? t('connectedTo') + ' ' + esc(Remote.host()) : t('localMode'))}
         ${admin && Remote.on ? item('inviteMarketers', 'megaphone', t('inviteMarketers'), t('mApp')) : ''}
+        ${admin && Remote.on ? item('inviteShop', 'storefront', t('inviteShop'), t('shApp')) : ''}
       </div>
       ${admin ? `
       <div class="section-title"><span>${t('adminAccounts')}</span><button data-act="addAdmin">+ ${t('addAdmin')}</button></div>
@@ -402,6 +404,7 @@ VIEWS.settings = () => {
         <div class="field"><label>${t('receiptAccounts')}</label><input class="input ltr" name="receiptAccounts" value="${esc(S.meta.receiptAccounts || '')}" placeholder="1234567, 7654321"><div class="hint">${t('receiptAccountsHint')}</div></div>
         <div class="small muted" style="margin-bottom:10px">${t('fixedRules')}</div>
         <button class="btn primary block">${t('save')}</button></form></div>
+      ${shopAdminCard()}
       <div class="section-title"><span>${t('dataMgmt')}</span></div>
       <div class="list">
         ${item('backup', 'download', t('backup'), t('backupHint'))}
@@ -411,8 +414,9 @@ VIEWS.settings = () => {
       </div>
       <div class="card" style="margin-top:14px"><div class="small muted">${ic('database')} ${t('dbStats', { u: fmtNum(S.data.users.length), c: fmtNum(S.data.coupons.length), o: fmtNum(S.data.orders.length), cu: fmtNum(S.data.customers.length) })}</div></div>` : ''}
       <button class="btn ghost block" style="margin-top:18px" data-act="logout">${ic('logout', 'flip')}${t('logout')}</button>
-      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${{ marketer: '1.4.0', supplier: '1.0.0' }[window.FLAVOR] || '3.3.0'}</p>`,
+      <p class="small muted" style="text-align:center;margin-top:18px">${t('appName')} · v${{ marketer: '1.4.1', supplier: '1.1.0', shop: '1.0.0' }[window.FLAVOR] || '3.4.0'}</p>`,
     mount() {
+      mountShopAdmin();
       $('#autoLock').onchange = e => { S.prefs.autoLock = +e.target.value; savePrefs(); toast(t('saved')); };
       const bf = $('#bizForm');
       if (bf) bf.onsubmit = async e => {
@@ -871,8 +875,9 @@ ACTIONS.orderSheet = id => {
     title: t('order') + ' #' + o.number,
     body: `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div class="muted">${fmtDateTime(o.createdAt)}</div>${statusChip(o.status)}</div>
       <div class="calc">
-        <div><span class="muted">${t('customer')}</span><b>${esc(cu?.name || t('guest'))}</b></div>
-        ${cu?.phone ? `<div><span class="muted">${t('phone')}</span><span class="num">${esc(cu.phone)}</span></div>` : ''}
+        ${o.source === 'shop' ? `<div><span class="muted">${t('source')}</span><span class="chip pri">${ic('storefront')}${t('shApp')}</span></div>` : ''}
+        <div><span class="muted">${t('customer')}</span><b>${esc(o.buyerName || cu?.name || t('guest'))}</b></div>
+        ${o.buyerPhone || cu?.phone ? `<div><span class="muted">${t('phone')}</span><span class="num ltr">${esc(o.buyerPhone || cu.phone)}</span></div>` : ''}
         <div><span class="muted">${t('channel')}</span><span>${t('ch_' + (o.channel || 'online'))}</span></div>
         <div><span class="muted">${t('discountCode')}</span>${o.couponId ? `<span class="code-badge">${esc(codeOf(o.couponId))}</span>` : '<span>—</span>'}</div>
         <div><span class="muted">${t('marketer')}</span><span>${m ? `<a href="#/marketer/${m.id}" data-go="#/marketer/${m.id}">${esc(m.name)}</a>` : '—'}</span></div>
@@ -883,7 +888,7 @@ ACTIONS.orderSheet = id => {
         <div><span class="muted">${t('commission')} (${fmtPct(o.commissionRate || 0, 2)})</span><span class="num">${fmtMoney(o.commission)}</span></div>
         <div class="tot"><span>${t('total')}</span><span class="num">${fmtMoney(o.total)}</span></div>
       </div>
-      ${o.items ? `<p><b>${t('items')}:</b> ${esc(o.items)}</p>` : ''}${o.note ? `<p class="muted">${esc(o.note)}</p>` : ''}
+      ${Array.isArray(o.lines) && o.lines.length ? orderLinesHTML(o) : o.items ? `<p><b>${t('items')}:</b> ${esc(o.items)}</p>` : ''}${o.note ? `<p class="muted">${esc(o.note)}</p>` : ''}
       ${paymentBlock(o)}
       <div class="field" style="margin-top:12px"><label>${t('changeStatus')}</label><div class="seg">${['completed', 'pending', 'refunded', 'rejected'].map(s => `<button class="${o.status === s ? 'active' : ''}" data-act="setOrderStatus" data-id="${id}|${s}">${t('st_' + s)}</button>`).join('')}</div></div>
       <div class="form-sec">${ic('invoice', '', true)}${t('invoice')}</div>
@@ -998,6 +1003,7 @@ ACTIONS.editProfile = () => {
       <div class="form-sec">${ic('bank', '', true)}${t('secBank')}</div>
       <div class="row2">${fld(t('bankName'), `<select class="input" name="bankName">${opt('', '—', !u.bankName)}${BANKS.map(b => opt(b, t('bk_' + b), u.bankName === b)).join('')}</select>`)}${fld(t('accountName'), `<input class="input" name="accountName" value="${esc(u.accountName || '')}">`)}</div>
       <div class="row2">${fld(t('accountNumber'), `<input class="input ltr" name="accountNumber" inputmode="numeric" value="${esc(u.accountNumber || '')}">`)}${fld('IBAN', `<input class="input ltr" name="iban" value="${esc(u.iban || '')}">`)}</div>` : ''}
+    ${u.role === 'buyer' ? `<div class="row2">${fld(t('city'), `<input class="input" name="city" value="${esc(u.city || '')}">`)}${fld(t('address'), `<input class="input" name="address" value="${esc(u.address || '')}">`)}</div>` : ''}
     ${u.role === 'supplier' ? `
       ${fld(t('supplierCompany'), `<input class="input" name="company" value="${esc(u.company || '')}">`)}
       ${fld(t('businessType'), `<select class="input" name="businessType">${['goods', 'services', 'both'].map(b => opt(b, t('bt_' + b), u.businessType === b)).join('')}</select>`)}
@@ -1005,6 +1011,7 @@ ACTIONS.editProfile = () => {
     async f => {
       Object.assign(u, { name: f.name.trim(), phone: f.phone, email: f.email });
       if (u.role === 'marketer') Object.assign(u, { age: +f.age || '', gender: f.gender, nationalId: f.nationalId, whatsapp: f.whatsapp, city: f.city, address: f.address, platform: f.platform, followers: +f.followers || 0, handle: f.handle, bankName: f.bankName, accountName: f.accountName, accountNumber: f.accountNumber, iban: f.iban });
+      if (u.role === 'buyer') Object.assign(u, { city: f.city, address: f.address });
       if (u.role === 'supplier') Object.assign(u, { company: f.company.trim(), businessType: f.businessType, city: f.city, address: f.address });
       await save('users', u); toast(t('saved')); rerender(true);
     });
@@ -1220,8 +1227,8 @@ ACTIONS.approveSale = async id => {
   if (!isAdmin()) return;
   const o = byId('orders', id); if (!o) return;
   if (o.transferRef && refUsed(o.transferRef, o.payBank, o.id)) { toast(t('c_refDup'), 'x'); return; }
-  if (o.productId) { const p = byId('products', o.productId); if (p && !StockCore.canTake(Supply.stock(p), StockCore.qtyOf(o), o)) return toast(t('c_stock') + ' ✗', 'x'); }
-  if (o.source === 'marketer' && receiptEval(o).status !== 'match' && !await confirmDlg(t('receiptConfirm'))) return;
+  for (const pid of StockCore.productIds(o)) { const p = byId('products', pid); if (p && !StockCore.canTake(Supply.stock(p), StockCore.qtyFor(o, pid), o)) return toast(t('c_stock') + ': ' + p.name, 'x'); }
+  if ((o.source === 'marketer' || o.source === 'shop') && receiptEval(o).status !== 'match' && !await confirmDlg(t('receiptConfirm'))) return;
   Object.assign(o, { status: 'completed', verifiedBy: S.user.id, verifiedAt: nowISO(), rejectReason: '' });
   await save('orders', o); closeAllSheets(); toast(t('saleApproved')); render();
 };

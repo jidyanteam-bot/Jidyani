@@ -57,6 +57,20 @@
     [].forEach.call(document.querySelectorAll('.an'), function (e) { e.textContent = A.name; });
     document.getElementById('dl').href = 'downloads/' + A.apk;
   }
+  /* join.html?app=shop → Shop Pro, for the company's customers */
+  if (/[?&]app=shop\b/.test(location.search)) {
+    A = { scheme: 'mpshop', pkg: 'com.marketingpro.shop', apk: 'ShopPro.apk', name: 'متجر برو' };
+    document.title = 'متجر برو — Shop Pro';
+    document.documentElement.style.setProperty('--brand', '#0d9488');
+    document.getElementById('logo').style.background = 'linear-gradient(135deg,#0f766e,#2dd4bf)';
+    document.getElementById('logo').innerHTML = '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm-88,96A48.05,48.05,0,0,1,80,88a8,8,0,0,1,16,0,32,32,0,0,0,64,0,8,8,0,0,1,16,0A48.05,48.05,0,0,1,128,136Z"/></svg>';
+    document.getElementById('h').textContent = A.name;
+    document.getElementById('lead').textContent = 'تسوّق مباشرة من';
+    document.getElementById('as').textContent = 'تصفّح المنتجات، اطلب وادفع بالتحويل البنكي، وتابع تأكيد طلبك.';
+    document.getElementById('en').textContent = 'Shop Pro — install the app, then tap “Open” to shop at this store.';
+    [].forEach.call(document.querySelectorAll('.an'), function (e) { e.textContent = A.name; });
+    document.getElementById('dl').href = 'downloads/' + A.apk;
+  }
   var q = 'server=' + encodeURIComponent(origin);
   var isAndroid = /Android/i.test(navigator.userAgent);
   document.getElementById('open').href = isAndroid

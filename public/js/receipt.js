@@ -157,11 +157,11 @@ function receiptPanelHTML(rc) {
 function receiptEval(o) {
   if (!o.receiptData) return { status: o.receiptId || o.receiptImage ? (o.receiptCheck === 'invalid' ? 'invalid' : 'unverified') : 'none', checks: o.receiptChecks || [] };
   return ReceiptCore.compare(o.receiptData, { transferRef: o.transferRef, payBank: o.payBank, amount: o.total, transferAt: o.transferAt || o.createdAt },
-    { accounts: S.meta.receiptAccounts, refTaken: (r, b) => refUsed(r, b, o.id) });
+    { accounts: [S.meta.receiptAccounts, (S.meta.shopPay || {}).account].filter(Boolean).join(','), refTaken: (r, b) => refUsed(r, b, o.id) });
 }
 const rcChip = st => `<span class="chip ${st === 'match' ? 'ok' : st === 'unverified' || st === 'none' ? 'warn' : 'bad'}">${ic(st === 'match' ? 'check' : st === 'unverified' || st === 'none' ? 'info' : 'warn', '', true)}${t('rc_' + st)}</span>`;
 function receiptBlock(o) {
-  if (!o.receiptId && !o.receiptImage) return o.source === 'marketer' && isAdmin() ? `<div class="hint">${ic('info')} ${t('rc_none')}</div>` : '';
+  if (!o.receiptId && !o.receiptImage) return (o.source === 'marketer' || o.source === 'shop') && isAdmin() ? `<div class="hint">${ic('info')} ${t('rc_none')}</div>` : '';
   const ev = receiptEval(o), x = o.receiptData;
   setTimeout(() => hydrateReceiptImg(o), 0);
   return `<div class="form-sec">${ic('scan', '', true)}${t('receiptSec')} <span style="margin-inline-start:auto">${rcChip(ev.status)}</span></div>
