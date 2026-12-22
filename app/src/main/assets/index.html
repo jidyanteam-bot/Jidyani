@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="theme-color" content="#f3f5fb">
-<title>DDF Stock</title>
+<title>CAPO STOCK</title>
 <style>
 :root{
   --bg:#f3f5fb;--bg2:#e9edf7;--card:#ffffff;--ink:#0e1525;--ink2:#4a5568;--ink3:#8a94a6;--line:#e3e8f2;
@@ -501,7 +501,7 @@ async function renderAuth(mode){
   const users=await DB.all('users');const cloud=Cloud.on();
   if(!mode)mode=(users.length||cloud)?'login':'setup';
   $('#app').classList.add('hidden');const a=$('#auth');a.classList.remove('hidden');
-  const head=sub=>authTop()+`<div class="logo"><img src="${LOGO}" alt=""></div><h1>DDF Stock</h1><p class="sub">${sub}</p>`;
+  const head=sub=>authTop()+`<div class="logo"><img src="${LOGO}" alt=""></div><h1>CAPO STOCK</h1><p class="sub">${sub}</p>`;
   if(mode==='connect'){
     a.innerHTML=head(L('ربط هذا الهاتف بقاعدة بيانات الشركة','Connect this phone to the company database'))+`
     <div class="authcard"><div class="mini" style="margin-bottom:10px;font-size:13px">${L('الصق رمز الربط (يبدأ بـ DDF1:) من هاتف المدير: الإعدادات ← المزامنة السحابية ← رمز ربط هاتف آخر','Paste the connection code (starts with DDF1:) from the admin phone: Settings → Cloud sync → Code for another phone')}</div>
@@ -858,7 +858,7 @@ async function vSettings(){
    <div class="card list">
     <div class="it"><div class="av c-pri">${ic('cal')}</div><div class="t"><b>${L('أيام محفوظة بالتفصيل','Days stored in detail')}</b><span>${L('تُحفظ 31 يوماً ثم تُؤرشف','Kept 31 days, then archived')}</span></div><b class="num">${nDays}</b></div>
     <div class="it"><div class="av c-vio">${ic('layers')}</div><div class="t"><b>${L('ملخصات شهرية','Monthly summaries')}</b><span>${L('تُحفظ 12 شهراً','Kept 12 months')}</span></div><b class="num">${nMonths}</b></div>
-    <div class="it"><div class="av c-ok">${ic('box')}</div><div class="t"><b>${L('الأصناف النشطة','Active SKUs')}</b><span>${L('قائمة المنتجات من ملف DDF','Product master from DDF')}</span></div><b class="num">${activeProducts().length}</b></div>
+    <div class="it"><div class="av c-ok">${ic('box')}</div><div class="t"><b>${L('الأصناف النشطة','Active SKUs')}</b><span>${L('قائمة المنتجات من ملف المخزون','Product master from the stock workbook')}</span></div><b class="num">${activeProducts().length}</b></div>
    </div>
    <div class="row2"><button class="btn" id="expD">${ic('file')} ${L('تصدير اليوم','Export day')}</button><button class="btn" id="bk">${ic('out')} ${L('نسخة احتياطية','Backup')}</button></div>
    <div class="row2" style="margin-top:10px"><button class="btn" id="rs">${ic('in')} ${L('استعادة نسخة','Restore backup')}</button><button class="btn" id="cp">${ic('key')} ${L('تغيير كلمة المرور','Change password')}</button></div>
@@ -871,7 +871,7 @@ async function vSettings(){
    <div class="card list" style="max-height:340px;overflow:auto">${S.products.slice().sort((a,b)=>a.order-b.order).map(p=>`<div class="it" data-ep="${esc(p.code)}" style="cursor:pointer;${p.active?'':'opacity:.45'}"><span class="dot" style="width:10px;height:10px;background:${catCol(p.cat)}"></span><div class="t"><b class="ltr">${esc(p.name)}</b><span>${esc(p.code)} · ${esc(p.cat)}</span></div>${ic(fwd(),'t-mut')}</div>`).join('')}</div>`:''}
    <div class="sec-t">${ic('history')} ${L('سجل النشاط','Activity log')}</div>
    <div class="card list">${logs.length?logs.map(l=>`<div class="it"><div class="t"><b>${esc(l.action)}</b><span>${esc(l.user)} · ${tstr(l.ts)}${l.detail?' · '+esc(l.detail):''}</span></div></div>`).join(''):`<div class="mini">${L('لا يوجد نشاط','No activity')}</div>`}</div>
-   <div class="mini" style="text-align:center;margin:18px 0">DDF Stock v2.0 · ${Cloud.on()?L('متزامن مع قاعدة بيانات الشركة','Synced with the company database'):L('البيانات محفوظة على هذا الجهاز','Data stored on this device')}</div></div>`;
+   <div class="mini" style="text-align:center;margin:18px 0">CAPO STOCK v2.0 · ${Cloud.on()?L('متزامن مع قاعدة بيانات الشركة','Synced with the company database'):L('البيانات محفوظة على هذا الجهاز','Data stored on this device')}</div></div>`;
   $('#lo').onclick=logout;
   document.querySelectorAll('[data-lg]').forEach(b=>b.onclick=()=>{setLang(b.dataset.lg);renderTabs();vSettings()});
   document.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{setTheme(b.dataset.th);vSettings()});
@@ -949,21 +949,21 @@ const csv=rows=>'\ufeff'+rows.map(r=>r.map(v=>{v=v==null?'':String(v);return /["
 async function exportDay(date){flushSave();const day=(await DB.get('days',date))||{date,data:{}};const {rows,t}=calcDay(day);
   const H=['Category','Code','SKU Description','Next-Day Wave','Intra-Day GI','Book Opening SOH','Physical Opening','Cycle Count Var','DD Total Load','Sales Return','Sales Damage','Sales %','GRN','Issue By Dept','Closing Book SOH','Closing Physical SOH',
     'DD Intra','LKD','KD','DEPOT','Return Good','Return Damage','Physical Return','FS Return','Morning Physical','Physical Damage','ERP Damage','Damage 3-way','Next Open Book','Book Var','Next Open Physical','Physical Var'];
-  const out=[['DDF Stock Tracking',date],H];
+  const out=[['CAPO STOCK Tracking',date],H];
   rows.forEach(({p,r,c})=>out.push([p.cat,p.code,p.name,c.D,c.E,r.bo,r.po,c.H,c.I,c.J,c.K,(c.L*100).toFixed(1)+'%',c.M,c.N,c.O,c.P,c.ddi,c.lkdT,c.kdT,c.dpT,r.rg,r.rd,r.rp,r.rf,r.rm,r.dp,r.de,c.dmg3,r.nb,c.bookVar,r.np,c.physVar]));
   out.push(['TOTAL','','',t.D,t.E,'','',t.H,t.I,t.J,t.K,(t.L*100).toFixed(1)+'%',t.M,t.N,t.O,t.P]);
-  saveFile(`DDF_Stock_${date}.csv`,csv(out),'text/csv');log(L('تصدير يوم','Exported day'),date)}
+  saveFile(`CAPO_Stock_${date}.csv`,csv(out),'text/csv');log(L('تصدير يوم','Exported day'),date)}
 async function exportMonth(m){const s=await DB.get('months',m);if(!s)return toast(L('لا توجد بيانات','No data'));const ds=Object.keys(s.daily).sort();
-  const out=[['DDF Monthly Summary',m],['Date','Total GI','Next-Day Wave','DD Load','Sales Return','Damage','GRN','Issue Dept','Closing Physical','Closing Book','Negative SKUs']];
+  const out=[['CAPO STOCK Monthly Summary',m],['Date','Total GI','Next-Day Wave','DD Load','Sales Return','Damage','GRN','Issue Dept','Closing Physical','Closing Book','Negative SKUs']];
   ds.forEach(d=>{const x=s.daily[d];out.push([d,x.gi,x.wave,x.load,x.ret,x.dmg,x.grn,x.dep,x.P,x.O,x.neg])});
   out.push(['TOTAL',s.gi,s.wave,s.load,s.ret,s.dmg,s.grn,s.dep,s.closePhys,s.closeBook]);out.push([]);out.push(['Code','SKU','Total GI','Return','Damage','GRN','Last Closing Physical']);
   activeProducts().forEach(p=>{const a=s.perSku[p.code]||{};out.push([p.code,p.name,a.gi||0,a.ret||0,a.dmg||0,a.grn||0,a.P||0])});
-  saveFile(`DDF_Month_${m}.csv`,csv(out),'text/csv');log(L('تصدير شهر','Exported month'),m)}
+  saveFile(`CAPO_Month_${m}.csv`,csv(out),'text/csv');log(L('تصدير شهر','Exported month'),m)}
 async function exportYear(){const ms=(await DB.all('months')).sort((a,b)=>a.month<b.month?-1:1);
   const out=[['Month','Days','Total GI','Next-Day Wave','DD Load','Return','Damage','GRN','Issue Dept','Last Closing Physical','Last Closing Book']];
-  ms.forEach(s=>out.push([s.month,s.days,s.gi,s.wave,s.load,s.ret,s.dmg,s.grn,s.dep,s.closePhys,s.closeBook]));saveFile(`DDF_Year_${today()}.csv`,csv(out),'text/csv');log(L('تصدير السنة','Exported year'))}
+  ms.forEach(s=>out.push([s.month,s.days,s.gi,s.wave,s.load,s.ret,s.dmg,s.grn,s.dep,s.closePhys,s.closeBook]));saveFile(`CAPO_Year_${today()}.csv`,csv(out),'text/csv');log(L('تصدير السنة','Exported year'))}
 async function backup(){flushSave();const o={app:'ddf_stock',v:2,at:new Date().toISOString(),products:await DB.all('products'),days:await DB.all('days'),months:await DB.all('months'),users:await DB.all('users'),trash:await DB.all('trash')};
-  saveFile(`DDF_Backup_${today()}.json`,JSON.stringify(o),'application/json');log(L('نسخة احتياطية','Backup'))}
+  saveFile(`CAPO_Backup_${today()}.json`,JSON.stringify(o),'application/json');log(L('نسخة احتياطية','Backup'))}
 async function restore(e){const f=e.target.files[0];if(!f)return;try{const o=JSON.parse(await f.text());if(o.app!=='ddf_stock')throw 0;
   for(const d of o.days||[]){const loc=await DB.get('days',d.date);await DB.put('days',mergeDay(loc,d));Cloud.dirty('days',d.date)}
   for(const x of o.products||[]){await DB.put('products',x);Cloud.dirty('products',x.code)}

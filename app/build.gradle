@@ -10,8 +10,8 @@ android {
         applicationId "com.ddf.stock"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "2.0"
+        versionCode 4
+        versionName "2.1"
     }
 
     // A fixed signing key (from GitHub secrets) lets every new build install over the previous one and keep the data.

@@ -36,16 +36,16 @@ jobs:
         run: gradle assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk DDF-Stock.apk
+        run: cp app/build/outputs/apk/release/app-release.apk CAPO-STOCK.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DDF-Stock-APK
-          path: DDF-Stock.apk
+          name: CAPO-STOCK-APK
+          path: CAPO-STOCK.apk
 
       - name: Publish release (download link for your phone)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: DDF Stock v1.0.${{ github.run_number }}
-          files: DDF-Stock.apk
+          name: CAPO STOCK v1.0.${{ github.run_number }}
+          files: CAPO-STOCK.apk
