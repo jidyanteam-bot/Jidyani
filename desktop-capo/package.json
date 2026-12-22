@@ -1,0 +1,39 @@
+{
+  "name": "capo-stock",
+  "productName": "CAPO STOCK",
+  "version": "2.1.0",
+  "description": "CAPO STOCK — daily stock tracking",
+  "author": "CAPO",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.ddf.stock.desktop",
+    "productName": "CAPO STOCK",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "index.html", "icon.png"],
+    "win": {
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CAPO STOCK",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "CAPO-STOCK-Setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "CAPO-STOCK-Portable.${ext}"
+    }
+  }
+}

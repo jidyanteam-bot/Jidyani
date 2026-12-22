@@ -1,0 +1,50 @@
+name: Build CAPO STOCK for Windows
+
+on:
+  push:
+    branches: [ main, master ]
+    paths: [ 'desktop-capo/**', 'app/src/main/assets/index.html', '.github/workflows/build-capo-windows.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop-capo
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # the Windows app uses exactly the same page as the Android app
+      - name: Copy app page
+        shell: bash
+        run: cp ../app/src/main/assets/index.html index.html
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Build installer and portable .exe
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CAPO-STOCK-Windows
+          path: desktop-capo/dist/*.exe
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: capo-win-v2.1.${{ github.run_number }}
+          name: CAPO STOCK for Windows v2.1.${{ github.run_number }}
+          files: |
+            desktop-capo/dist/CAPO-STOCK-Setup.exe
+            desktop-capo/dist/CAPO-STOCK-Portable.exe
