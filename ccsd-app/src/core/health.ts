@@ -3,7 +3,7 @@
    check passes again. Stock figures are never changed here, except values that are not numbers at all. */
 import { DB } from './db';
 import { L } from './i18n';
-import { S, cloud, dailyBackup, edit, emit, filledDays, flush, inner, isAdmin, log, rebuildMonths, summarise, sync, teach, toast, undo } from './store';
+import { S, cloud, dailyBackup, edit, emit, filledDays, flush, inner, isAdmin, log, noteFix, rebuildMonths, summarise, sync, teach, toast, undo } from './store';
 
 import { hasAutoBackup, hub, listBackups, readBackup } from './platform';
 import { certain, problemsOf, type Bone } from './rca';
@@ -134,7 +134,7 @@ async function autoFix() {
   const seen = new Set<string>(JSON.parse(localStorage.getItem('ccsd_autofixed') || '[]')), fixed: string[] = [];
   for (const x of problemsOf({ days: S.days, date: today(), products: activeProducts() })) {
     const c = x.causes[0], k = `${x.date}|${x.id}|${c?.id}`; if (!certain(x) || seen.has(k)) continue;       // one that the person undid is not applied again
-    seen.add(k); edit(c.fix!); ids.push(c.id.split(':')[0]); fixed.push(`${x.p.name}: ${c.fixText}`); void log(L('تصحيح تلقائي لسبب مؤكد', 'Certain cause corrected automatically'), `${x.p.name}: ${c.fixText}`);
+    seen.add(k); edit(c.fix!); void noteFix(x, c, true); ids.push(c.id.split(':')[0]); fixed.push(`${x.p.name}: ${c.fixText}`); void log(L('تصحيح تلقائي لسبب مؤكد', 'Certain cause corrected automatically'), `${x.p.name}: ${c.fixText}`);
     if (c.fix!.length > 1) break;                                                                             // the partner SKU must be analysed again first
   }
   if (!fixed.length) return;

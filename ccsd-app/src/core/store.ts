@@ -9,7 +9,7 @@ import { Firebase, authErr, isConflict, isNet, netOn, type CloudCfg, type SyncSt
 import { hashPw, rndSalt } from './crypto';
 import { APP_VERSION, autoBackup, hasAutoBackup, hub, desktop } from './platform';
 import { setLearning } from './rca';
-import type { Cfg, Change, Day, Hist, Learn, LogRow, Month, Num, Product, Q, Row, Trash, User } from './types';
+import type { Cfg, Change, Day, Fix, Hist, Learn, LogRow, Month, Num, Product, Q, Row, Trash, User } from './types';
 import seed from './seed.json';
 
 /** Full daily detail is kept this long (v1 kept 31 days), monthly summaries for three years. */
@@ -466,6 +466,8 @@ export async function saveQ<T extends Q>(r: T) {
 }
 export const listQ = <T extends Q>(kind: T['kind']) => [...S.quality.values()].filter(r => r.kind === kind && !r.deleted) as T[];
 /** A person accepted or took back a correction: that kind of cause is trusted more, or less, from now on. */
+/** Remembers a correction for the daily report of its day. */
+export const noteFix = (x: { kind: string; p: { code: string }; date: string; size: number }, c: { id: string; title: string; prevent: string; fix?: Change[]; fixText?: string }, auto: boolean) => saveQ<Fix>({ id: `fix-${x.date}-${x.p.code}-${x.kind}-${c.id}`.replace(/[^\w.-]/g, '_'), kind: 'fix', date: x.date, code: x.p.code, what: x.kind, size: x.size, cause: c.title, text: c.fixText ?? '', prevent: c.prevent, auto, by: S.user?.name ?? '', at: Date.now(), changes: c.fix ?? [] });
 export async function teach(cause: string, ok: boolean) { const id = 'learn-' + cause, r = (S.quality.get(id) as Learn) ?? { id, kind: 'learn', ok: 0, no: 0 }; await saveQ<Learn>({ ...r, ok: r.ok + (ok ? 1 : 0), no: r.no + (ok ? 0 : 1) }); }
 
 /* ---------- backup ---------- */

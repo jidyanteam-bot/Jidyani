@@ -5,12 +5,13 @@ import { L } from '../core/i18n';
 import { addDays, addMonths, fmtq, monthName, pct, sgn, shortDate, today } from '../core/util';
 import { COMPANY, SECTIONS, before, change, daysIn, isPct, periodName, total, type Measure, type Sec, type Span } from '../core/sections';
 import { allDepts, companyReport, deptReport, isoReport, processReport, steps } from '../core/dept';
+import { PARTS, PART_FILE, dailyDepts, dailyReport, dayErrors, partName, type Part } from '../core/daily';
 import { exportTables, type Format, type Table } from '../core/reports';
 import { Btn, Card, Empty, Seg, cx } from '../ui/kit';
 import { Columns } from '../ui/Chart';
 
 type Who = 'company' | 'process' | 'iso' | Sec;
-export const R = { who: 'company' as Who, span: 'day' as Span };
+export const R = { who: 'company' as Who, span: 'day' as Span, part: 'sum' as Part | 'all' };
 const LIMIT = 40, show = (v: Table['rows'][0][0], t?: string) => (v == null || v === '' ? '—' : typeof v === 'string' ? v : t === 'pct' ? pct(v) : t === 'var' ? (v === 0 ? '✓' : sgn(v)) : fmtq(v));
 
 export function TableView({ t }: { t: Table }) {
@@ -21,25 +22,28 @@ export function TableView({ t }: { t: Table }) {
 }
 
 export function Reports() {
-  useApp(); const [who, setW] = useState(R.who), [span, setSp] = useState(R.span), [busy, setBusy] = useState(false), secs = SECTIONS(), lang = document.documentElement.lang, now = today();
+  useApp(); const [who, setW] = useState(R.who), [span, setSp] = useState(R.span), [part, setPart] = useState(R.part), [busy, setBusy] = useState(false), secs = SECTIONS(), lang = document.documentElement.lang, now = today();
   const [arg, setArg] = useState(() => pick(R.span)); function pick(s: Span) { return s === 'day' ? S.date : s === 'month' ? S.date.slice(0, 7) : S.date.slice(0, 4); }
-  const p = { span, arg }, sec = secs.find(s => s.id === who), dated = who !== 'iso';
+  const p = { span, arg }, sec = secs.find(s => s.id === who), dated = who !== 'iso', daily = span === 'day' && who !== 'iso' && who !== 'process', perf = !daily || part === 'perf' || part === 'all';
   const step = (n: number) => setArg(span === 'day' ? addDays(arg, n) : span === 'month' ? addMonths(arg, n) : String(+arg + n)), end = arg >= (span === 'day' ? now : span === 'month' ? now.slice(0, 7) : now.slice(0, 4));
-  const key = [who, span, arg, S.dataV, S.qV, lang], tables = useMemo(() => (who === 'company' ? companyReport(p) : who === 'process' ? processReport(p) : who === 'iso' ? isoReport() : deptReport(who, p)), key);
+  const key = [who, span, arg, part, S.dataV, S.qV, lang], tables = useMemo(() => (daily ? dailyReport(who as 'company' | Sec, arg, part) : who === 'company' ? companyReport(p) : who === 'process' ? processReport(p) : who === 'iso' ? isoReport() : deptReport(who, p)), key);
   const ms = sec?.ms ?? COMPANY(), view = useMemo(() => { const ds = daysIn(p), was = daysIn(before(p)); return { k: ms.map(x => ({ x, v: total(ds, x), ch: change(ds, was, x) })), st: steps(p), n: ds.length }; }, key);
+  const err = useMemo(() => (daily && part === 'err' && view.n ? dayErrors(who as 'company' | Sec, arg) : null), key);
   const main: Measure = sec ? sec.ms.find(x => x.k === sec.main) ?? sec.ms[0] : ms[0], name = who === 'company' ? 'Company' : who === 'process' ? 'Processes' : who === 'iso' ? 'ISO' : who[0].toUpperCase() + who.slice(1);
-  const out = async (f: Format, every = false) => { setBusy(true); try { await exportTables(`CCSD_${every ? 'Departments' : name}_${dated || every ? arg : now}`, every ? allDepts(p) : tables, f); } finally { setBusy(false); } };
+  const out = async (f: Format, every = false) => { setBusy(true); try { await exportTables(`CCSD_${every ? 'Departments' : name}_${daily ? `Daily_${PART_FILE[part]}_` : ''}${dated || every ? arg : now}`, every ? (daily ? dailyDepts(arg, part) : allDepts(p)) : tables, f); } finally { setBusy(false); } };
   return <div className="stack">
     <div className="row repbar">
       <select aria-label={L('التقرير', 'Report')} value={who} onChange={e => setW(R.who = e.target.value as Who)}><option value="company">{L('أداء الشركة ككل', 'Whole company')}</option><optgroup label={L('الأقسام', 'Departments')}>{secs.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup><optgroup label={L('الجودة', 'Quality')}><option value="process">{L('تحليل العمليات', 'Process analysis')}</option><option value="iso">{L('شهادات ISO والجاهزية', 'ISO certificates & readiness')}</option></optgroup></select>
       {dated && <><Seg label={L('الفترة', 'Period')} value={span} onChange={s => { R.span = s; setSp(s); setArg(s === 'day' ? (arg.length === 10 ? arg : S.date) : pick(s)); }} options={[['day', L('يومي', 'Daily')], ['month', L('شهري', 'Monthly')], ['year', L('سنوي', 'Yearly')]]} />
         <div className="datebar"><button aria-label={L('السابق', 'Previous')} onClick={() => step(-1)}><ChevronLeft className="flip" /></button><b className="dt">{periodName(p)}</b><button aria-label={L('التالي', 'Next')} disabled={end} onClick={() => step(1)}><ChevronRight className="flip" /></button></div></>}
+      {daily && <Seg label={L('نوع التقرير اليومي', 'Kind of daily report')} value={part} onChange={v => setPart(R.part = v)} options={[...PARTS, 'all' as const].map(k => [k, partName(k)])} />}
       <div className="grow" />
       <Btn kind="pri" icon={FileSpreadsheet} disabled={busy || !tables.length} onClick={() => void out('xlsx')}>Excel</Btn><Btn icon={FileText} disabled={busy || !tables.length} onClick={() => void out('pdf')}>PDF</Btn><Btn icon={T2} disabled={busy || !tables.length} onClick={() => void out('csv')}>CSV</Btn>
       {dated && who !== 'process' && <Btn kind="ghost" icon={Layers} disabled={busy || !view.n} onClick={() => void out('xlsx', true)}>{L('كل الأقسام في ملف', 'All departments, one file')}</Btn>}
     </div>
-    {!tables.length ? <Empty icon={CalendarDays} title={who === 'iso' ? L('لا توجد شهادات أو إجابات بعد', 'No certificates or answers yet') : L('لا توجد بيانات لهذه الفترة', 'No data for this period')}><p>{who === 'iso' ? L('أضفها من صفحة الجودة.', 'Add them on the Quality page.') : L('اختر فترة أخرى أو أدخل بيانات اليوم.', 'Choose another period or enter data for the day.')}</p></Empty> : <>
-      {(who === 'company' || sec) && <><div className="kpis auto">{view.k.map(({ x, v, ch }) => <div className="kpi" key={x.k}><span>{x.l}</span><b className={cx('num', x.agg !== 'ratio' && v != null && v < 0 && 't-bad')}>{v == null ? '—' : isPct(x) ? pct(v) : fmtq(x.agg === 'ratio' ? Math.round(v) : v)}</b><small>{ch != null && Math.abs(ch) >= .001 ? <><em className={cx('num', x.good && (ch * x.good > 0 ? 'ok' : 'bad'))}>{ch > 0 ? <ArrowUp /> : <ArrowDown />}{pct(Math.abs(ch), 0)}</em><span>{L('عن الفترة السابقة', 'vs previous')}</span></> : null}</small></div>)}</div>
+    {!tables.length ? <Empty icon={CalendarDays} title={who === 'iso' ? L('لا توجد شهادات أو إجابات بعد', 'No certificates or answers yet') : view.n ? L('لا حركة مسجلة لهذا القسم', 'Nothing recorded for this department') : L('لا توجد بيانات لهذه الفترة', 'No data for this period')}><p>{who === 'iso' ? L('أضفها من صفحة الجودة.', 'Add them on the Quality page.') : L('اختر فترة أخرى أو أدخل بيانات اليوم.', 'Choose another period or enter data for the day.')}</p></Empty> : <>
+      {err && <div className="kpis auto">{([[L('أخطاء قائمة', 'Open errors'), err.open.length, 1], [L('أولوية عالية', 'High priority'), err.open.filter(x => x.pri === L('عالية', 'High')).length, 1], [L('سببها مثبت', 'Cause proven'), err.open.filter(x => x.proven).length, 0], [L('لها تصحيح جاهز', 'Correction ready'), err.open.filter(x => x.fix).length, 0], [L('صُححت', 'Corrected'), err.fixed.length, 0]] as [string, number, number][]).map(([l, v, bad]) => <div className="kpi" key={l}><span>{l}</span><b className={cx('num', bad > 0 && v > 0 && 't-bad')}>{fmtq(v)}</b></div>)}</div>}
+      {(who === 'company' || sec) && perf && <><div className="kpis auto">{view.k.map(({ x, v, ch }) => <div className="kpi" key={who + x.k + (x.den ?? '')}><span>{x.l}</span><b className={cx('num', x.agg !== 'ratio' && v != null && v < 0 && 't-bad')}>{v == null ? '—' : isPct(x) ? pct(v) : fmtq(x.agg === 'ratio' ? Math.round(v) : v)}</b><small>{ch != null && Math.abs(ch) >= .001 ? <><em className={cx('num', x.good && (ch * x.good > 0 ? 'ok' : 'bad'))}>{ch > 0 ? <ArrowUp /> : <ArrowDown />}{pct(Math.abs(ch), 0)}</em><span>{L('عن الفترة السابقة', 'vs previous')}</span></> : null}</small></div>)}</div>
         {view.st.length > 1 && <Card title={`${main.l}${L('، ', ', ')}${span === 'year' ? L('حسب الشهر', 'by month') : L('حسب اليوم', 'by day')}`}><Columns label={main.l} name={main.l} color="s1" height={230} cats={view.st.map(s => (span === 'year' ? monthName(s.k).split(' ')[0] : shortDate(s.k)))} vals={view.st.map(s => total(s.ds, main))} /></Card>}</>}
       {tables.map((t, i) => <Card key={who + t.name + i} title={t.title} aside={<span className="mut">{t.sub}</span>}><TableView t={t} /></Card>)}</>}
   </div>;

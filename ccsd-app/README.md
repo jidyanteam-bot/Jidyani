@@ -49,3 +49,7 @@ node test/phone.mjs # شاشات الصوت والكاميرا والباركو�
 ## Linking devices
 
 "Link a device" on the PC shows a QR code; it can also be copied as a link (`ccsd://link/…`), saved as a picture or as a `.ccsdlink` file, and uploaded, pasted, dropped or opened on another PC. One code serves any number of phones and PCs. A link lasts until one side ends it: restarts, a new address, a new password or signing in again do not end it. Each device has its own identity, so one can be unlinked alone. Changes are pushed at once over the local network; through Firebase the other devices look every 3 seconds.
+
+## Daily report in four parts (3.4)
+
+`core/daily.ts` builds the daily report as totals, details, performance, and errors with solutions and prevention, for the company and for each department, in Excel, PDF and CSV. Performance is judged against the last 30 recorded days (beyond two standard deviations). Corrections are kept as shared `fix` records and listed while the corrected value still stands.

@@ -69,10 +69,10 @@ export function orderReport(date: string): Table[] {
     rows: a.stats.filter(s => s.fc.perDay > 0).sort((x, y) => (x.cover ?? 999) - (y.cover ?? 999)).map(s => [s.p.name, s.abc + s.xyz, s.stock, Math.round(s.fc.perDay), s.cover == null ? null : Math.round(s.cover * 10) / 10, s.outDate ?? '', s.order]) }];
 }
 
-export type Kind = 'day' | 'returns' | 'month' | 'year' | 'order';
+export type Kind = 'returns' | 'month' | 'year' | 'order';
 export type Format = 'xlsx' | 'pdf' | 'csv';
-const build = (k: Kind, arg: string) => ({ day: dayReport, returns: returnsReport, month: monthReport, year: yearReport, order: orderReport })[k](arg);
-const FILE = { day: 'Stock', returns: 'Returns', month: 'Month', year: 'Year', order: 'Order' };
+const build = (k: Kind, arg: string) => ({ returns: returnsReport, month: monthReport, year: yearReport, order: orderReport })[k](arg);
+const FILE = { returns: 'Returns', month: 'Month', year: 'Year', order: 'Order' };
 
 /* ---------- renderers ---------- */
 export function toCsv(ts: Table[]) {
@@ -116,7 +116,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, x => ({ '&': '&am
 const show = (v: Cell, t: Col['t']) => v == null || v === '' ? '—' : typeof v === 'string' ? esc(v) : t === 'pct' ? pct(v) : t === 'var' ? (v === 0 ? '✓' : sgn(v)) : fmtq(v);
 export function toPrintHtml(ts: Table[]) {
   const row = (t: Table, r: Cell[], tag = '', n = -1) => `<tr class="${tag}">${r.map((v, i) => { const ty = t.types?.[n]?.[i] || t.cols[i].t; return `<td class="${ty === 'text' ? 'tx' : 'nu'} ${ty === 'var' && typeof v === 'number' && v ? (v < 0 ? 'neg' : 'pos') : typeof v === 'number' && v < 0 ? 'neg' : ''}"><bdi>${v === '' ? '' : show(v, ty)}</bdi></td>`; }).join('')}</tr>`;
-  return ts.map(t => `<section><header><div><b>CocaCola SD</b><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></div><small>${esc(S.user?.name)}<br>${esc(new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</small></header>
+  return ts.map(t => `<section${t.rows.length <= 14 ? ' class="short"' : ''}><header><div><b>CocaCola SD</b><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></div><small>${esc(S.user?.name)}<br>${esc(new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</small></header>
     <table><thead><tr>${t.cols.map(x => `<th class="${x.t === 'text' ? 'tx' : 'nu'}">${esc(x.h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, n) => row(t, r, '', n)).join('')}${t.total ? row(t, t.total, 'tot') : ''}</tbody></table></section>`).join('');
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, CircleCheck, CircleHelp, Microscope, RefreshCw, ShieldCheck, TriangleAlert, Wand2, Wrench } from 'lucide-react';
-import { S, edit, go, isAdmin, log, teach, toast, undo, useApp } from '../core/store';
+import { S, edit, go, isAdmin, log, noteFix, teach, toast, undo, useApp } from '../core/store';
 import { activeProducts, dayHas } from '../core/calc';
 import { BONES, certain, pareto, problemsOf, rivals, tested, type Bone, type Cause, type Problem } from '../core/rca';
 import { H, autoOn, healthNames, inspect, setAuto } from '../core/health';
@@ -8,7 +8,7 @@ import { L } from '../core/i18n';
 import { fmt, pct, tstr } from '../core/util';
 import { Bars, Btn, Card, Empty, Seg, Tag, cx } from '../ui/kit';
 
-const apply = (x: Problem, c: Cause) => { if (!edit(c.fix!)) return; void log(L('تصحيح سبب جذري', 'Root cause corrected'), `${x.p.name}: ${c.fixText}`); const k = c.id.split(':')[0]; void teach(k, true); toast(L(`طُبّق: ${c.fixText}`, `Applied: ${c.fixText}`), [[L('تراجع', 'Undo'), () => void undo().then(() => teach(k, false))]]); };
+const apply = (x: Problem, c: Cause) => { if (!edit(c.fix!)) return; void noteFix(x, c, false); void log(L('تصحيح سبب جذري', 'Root cause corrected'), `${x.p.name}: ${c.fixText}`); const k = c.id.split(':')[0]; void teach(k, true); toast(L(`طُبّق: ${c.fixText}`, `Applied: ${c.fixText}`), [[L('تراجع', 'Undo'), () => void undo().then(() => teach(k, false))]]); };
 const level = (x: Problem): ['bad' | 'warn' | 'mut', string] => (x.rpn.v >= 120 ? ['bad', L('أولوية عالية', 'High priority')] : x.rpn.v >= 50 ? ['warn', L('أولوية متوسطة', 'Medium')] : ['mut', L('أولوية منخفضة', 'Low')]);
 
 /** Bones of the fish: what was proven, what is still possible, and what was tested and ruled out. */

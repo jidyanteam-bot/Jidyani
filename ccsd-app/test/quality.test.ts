@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs';
 import { sample } from './sample.mjs';
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }; };
 Object.assign(globalThis, { window: globalThis, localStorage: mem(), sessionStorage: mem(), scrollTo() {}, addEventListener() {}, document: { addEventListener() {}, documentElement: {} } });
-const st = await import('../src/core/store'), sec = await import('../src/core/sections'), pr = await import('../src/core/process'), dept = await import('../src/core/dept'), iso = await import('../src/core/iso'), spc = await import('../src/core/spc'), rca = await import('../src/core/rca'), calc = await import('../src/core/calc'), rep = await import('../src/core/reports'), { addDays, today } = await import('../src/core/util');
+const st = await import('../src/core/store'), sec = await import('../src/core/sections'), pr = await import('../src/core/process'), dept = await import('../src/core/dept'), iso = await import('../src/core/iso'), spc = await import('../src/core/spc'), rca = await import('../src/core/rca'), calc = await import('../src/core/calc'), rep = await import('../src/core/reports'), daily = await import('../src/core/daily'), { addDays, today } = await import('../src/core/util');
 type Cert = import('../src/core/types').Cert; type Capa = import('../src/core/types').Capa; type Day = import('../src/core/types').Day;
 const { S } = st, T = today(), Y = T.slice(0, 4);
 let seed = 11; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, int = (n: number) => Math.floor(rnd() * n);
@@ -43,6 +43,28 @@ describe('reports agree with the days', () => {
       expect(co.length).toBeGreaterThan(5); const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx([...all, ...co, ...pro], ExcelJS)).buffer as ArrayBuffer); expect(wb.worksheets.length).toBe(all.length + co.length + pro.length); expect(rep.toPrintHtml(co)).not.toMatch(/NaN|undefined|Infinity/);
     }
   }, 60000);
+});
+
+describe('the daily report in four parts', () => {
+  const who = () => ['company', ...sec.SECTIONS().map(s => s.id)] as import('../src/core/daily').Who[], find = (ts: import('../src/core/reports').Table[], title: RegExp) => ts.find(t => title.test(t.title))!;
+  it('each part is complete for the company and every department, and opens in Excel', async () => {
+    const wb = new ExcelJS.Workbook(); for (const w of who()) for (const part of daily.PARTS) {
+      const ts = daily.dailyReport(w, T, part); expect(ts.length, `${w} ${part}`).toBeGreaterThan(0);
+      for (const t of ts) for (const r of [...t.rows, ...(t.total ? [t.total] : [])]) { expect(r.length, `${w} ${part} ${t.title}`).toBe(t.cols.length); for (const v of r) { if (typeof v === 'number') expect(Number.isFinite(v), t.title).toBe(true); else if (v) expect(v).not.toMatch(/undefined|NaN/); } }
+    }
+    const all = daily.dailyReport('company', T, 'all'); await wb.xlsx.load((await rep.toXlsx(all, ExcelJS)).buffer as ArrayBuffer); expect(wb.worksheets.length).toBe(all.length); expect(daily.dailyReport('company', '2001-01-01', 'all')).toEqual([]);
+  }, 60000);
+  it('totals agree with the details', () => {
+    const m = calc.measures(S.days.get(T)!), s = daily.dailyReport('company', T, 'sum'), f = daily.dailyReport('company', T, 'full'), mv = find(s, /حركة اليوم/), v = (i: number, k: number) => Number(mv.rows[i][k]);
+    for (const k of [1, 2]) expect(v(0, k) - v(1, k) - v(2, k) - v(3, k) + v(4, k) + v(5, k)).toBeCloseTo(Number(mv.total![k])); expect(mv.total!.slice(1, 3)).toEqual([m.O, m.P]); expect(f[0].total!.slice(10, 12)).toEqual([m.O, m.P]);
+    expect(find(s, /القنوات/).rows.reduce((a, r) => a + Number(r[3]), 0)).toBeCloseTo(m.gi); expect(find(s, /حسب المجموعة/).total![9]).toBeCloseTo(m.P); expect(find(f, /كل تحميلة/).total![12]).toBeCloseTo(m.lkd + m.kd + m.dpt);
+  });
+  it('an error shows its solution and prevention; once corrected it moves to the corrected list, and back when undone', async () => {
+    const keep = new Map(S.days), Yd = addDays(T, -1); S.days.clear(); S.days.set(Yd, { date: Yd, ts: {}, data: { CC07: { bo: 1250, po: 1250 } } } as Day); S.days.set(T, { date: T, ts: {}, data: { CC07: { bo: 1250, po: 1520 } } } as Day);
+    const e = () => daily.dayErrors('company', T), x = rca.problemsOf({ days: S.days, date: T, products: calc.activeProducts() })[0], c = x.causes[0]; expect(e().open).toMatchObject([{ kind: 'count', proven: true, size: 270 }]); expect(find(daily.dailyReport('company', T, 'err'), /الوقاية/).rows[0].slice(0, 3)).toEqual([c.prevent, 1, 270]);
+    st.edit(c.fix!); await st.noteFix(x, c, true); expect(e()).toMatchObject({ open: [], fixed: [{ code: 'CC07', auto: true, text: c.fixText }] }); expect(find(daily.dailyReport('stock', T, 'err'), /صُححت/).rows.length).toBe(1); expect(daily.dayErrors('returns', T).fixed).toEqual([]);
+    await st.undo(); expect(e().open.length).toBe(1); expect(e().fixed).toEqual([]); await st.flush(); S.days.clear(); keep.forEach((v, k) => S.days.set(k, v));
+  });
 });
 
 describe('actions, gate and ISO', () => {

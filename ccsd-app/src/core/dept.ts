@@ -11,7 +11,7 @@ import type { Col, Table } from './reports';
 import type { Capa, Cert } from './types';
 
 type Cell = Table['rows'][number][number];
-const c = (h: string, t: Col['t'] = 'num', w = t === 'text' ? 22 : 13): Col => ({ h, t, w });
+export const c = (h: string, t: Col['t'] = 'num', w = t === 'text' ? 22 : 13): Col => ({ h, t, w });
 export const stdList = Object.keys(EDITIONS) as Std[];
 export const answerName = (a: string | null) => ({ yes: L('مطبق', 'In place'), part: L('جزئي', 'Partly'), no: L('غير مطبق', 'Not in place'), na: L('لا ينطبق', 'Not applicable') } as Record<string, string>)[a ?? ''] ?? L('لم يُجب', 'Not answered');
 export const stateName = (s: CapaState) => ({ open: L('مفتوح', 'Open'), late: L('متأخر', 'Late'), check: L('قيد التحقق', 'Being verified'), good: L('فعّال', 'Effective'), back: L('عادت المشكلة', 'Problem came back') })[s];
@@ -22,7 +22,7 @@ const periodLine = (p: Period, ds: DayM[]) => {
   const thin = ds.filter(d => d.thin).length, n = p.span === 'day' ? '' : ` · ${ds.length} ${L('يوم مسجل', 'recorded days')}`;
   return periodName(p) + n + (thin ? ` · ${L(`${thin} يوماً قديماً دون تفاصيل الأقسام`, `${thin} old days without department details`)}` : '');
 };
-function kpis(name: string, title: string, ms: Measure[], p: Period, ds: DayM[], was: DayM[], q: Period): Table {
+export function kpis(name: string, title: string, ms: Measure[], p: Period, ds: DayM[], was: DayM[], q: Period): Table {
   const per = p.span !== 'day';
   return { name, title, sub: periodLine(p, ds), cols: [c(L('المؤشر', 'Measure'), 'text', 30), c(L('القيمة', 'Value'), 'num', 16), ...(per ? [c(L('متوسط اليوم', 'Daily average'), 'num', 16)] : []), c(periodName(q), 'num', 22), c(per ? L('التغير لليوم الواحد', 'Change per day') : L('التغير', 'Change'), 'pct', 14)],
     rows: ms.map(x => { const v = total(ds, x); return [x.l, v, ...(per ? [x.agg === 'sum' && v != null && ds.length ? Math.round(v / ds.length * 10) / 10 : null] : []), total(was, x), change(ds, was, x)]; }), types: ms.map(x => (isPct(x) ? ['text', 'pct', ...(per ? ['pct'] : []), 'pct', 'pct'] : undefined) as Col['t'][] | undefined) };
@@ -33,13 +33,13 @@ export function steps(p: Period): { k: string; ds: DayM[] }[] {
   if (p.span === 'month') return daysIn(p).map(d => ({ k: d.date, ds: [d] }));
   const out: { k: string; ds: DayM[] }[] = []; for (let i = 0; i < 40 && out.length < 14; i++) { const d = daysIn({ span: 'day', arg: addDays(p.arg, -i) }); if (d.length) out.unshift({ k: d[0].date, ds: d }); } return out;
 }
-function series(name: string, title: string, ms: Measure[], p: Period): Table {
+export function series(name: string, title: string, ms: Measure[], p: Period): Table {
   const st = steps(p), year = p.span === 'year';
   return { name, title, sub: p.span === 'day' ? L('آخر 14 يوماً مسجلاً', 'Last 14 recorded days') : periodName(p), cols: [c(year ? L('الشهر', 'Month') : L('التاريخ', 'Date'), 'text', 16), ...(year ? [c(L('الأيام', 'Days'))] : []), ...ms.map(x => c(x.l, isPct(x) ? 'pct' : 'num', 15))],
     rows: st.map(({ k, ds }) => [year ? monthName(k) : k, ...(year ? [ds.length] : []), ...ms.map(x => total(ds, x))]),
     ...(p.span === 'day' ? {} : { total: [L('الإجمالي', 'Total'), ...(year ? [st.reduce((a, x) => a + x.ds.length, 0)] : []), ...ms.map(x => total(st.flatMap(s => s.ds), x))] }) };
 }
-function bySku(sec: Section, ds: DayM[], p: Period): Table | null {
+export function bySku(sec: Section, ds: DayM[], p: Period): Table | null {
   if (!sec.sku.length) return null; const have = ds.filter(d => S.days.has(d.date)); if (!have.length) return null;
   const rows = activeProducts().map(pr => {
     const v = sec.sku.map(() => null as number | null);
@@ -54,7 +54,7 @@ function findings(ds: DayM[], kinds: string[] | undefined, title: string): Table
   return { name: L('الأخطاء', 'Errors'), title, sub: L(`${ps.length} خطأ${ds.length > 31 ? ' في آخر 31 يوماً مسجلاً' : ''}`, `${ps.length} errors${ds.length > 31 ? ' in the last 31 recorded days' : ''}`), cols: [c(L('التاريخ', 'Date'), 'text', 12), c(L('الصنف', 'SKU'), 'text', 22), c(L('المشكلة', 'Problem'), 'text', 24), c(L('الفرق', 'Size'), 'var'), c(L('السبب', 'Cause'), 'text', 38), c(L('مثبت', 'Proven'), 'text', 9), c(L('الإجراء الوقائي', 'Preventive action'), 'text', 46)],
     rows: rows.map(x => [x.date, x.p.name, kindName(x.kind), x.size, x.causes[0]?.title ?? '', x.causes[0]?.proven ? L('نعم', 'Yes') : L('لا', 'No'), x.causes[0]?.prevent ?? '']) };
 }
-function actions(to: string, sec?: Sec): Table {
+export function actions(to: string, sec?: Sec): Table {
   const open = listQ<Capa>('capa').filter(x => !sec || x.sec === sec), pro = proposals(to).filter(x => !sec || x.sec === sec);
   return { name: L('الإجراءات', 'Actions'), title: L('الإجراءات التصحيحية والوقائية', 'Corrective and preventive actions'), sub: L('المقترحات مبنية على آخر 30 يوماً', 'Proposals are based on the last 30 days'), cols: [c(L('الموضوع', 'Subject'), 'text', 40), c(L('السبب', 'Cause'), 'text', 38), c(L('الإجراء', 'Action'), 'text', 38), c(L('لمنع التكرار', 'Prevention'), 'text', 40), c(L('المسؤول', 'Owner'), 'text', 14), c(L('الموعد', 'Due'), 'text', 12), c(L('الحالة', 'State'), 'text', 14)],
     rows: [...open.map(x => [x.title, x.why, x.act, x.prevent, x.owner ?? '', x.due, stateName(capaState(x).s)]), ...pro.map(x => [x.title, x.why, x.act, x.prevent, '', '', L('مقترح', 'Proposed')])] };

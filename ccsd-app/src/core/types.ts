@@ -17,9 +17,11 @@ export interface LogRow { id?: number; ts: number; user: string; action: string;
 export interface Change { date: string; code: string; f: string; i?: number | null; old: Num | Num[]; val: Num | Num[] }
 export interface Hist { changes: Change[]; trash?: Trash }
 /** Shared quality records: corrective actions, day sign-offs, ISO answers and certificates, and what the app learned from people. */
-export interface Q { id: string; kind: 'capa' | 'close' | 'iso' | 'cert' | 'learn'; updatedAt?: number; updatedBy?: string; deleted?: boolean }
+export interface Q { id: string; kind: 'capa' | 'close' | 'iso' | 'cert' | 'learn' | 'fix'; updatedAt?: number; updatedBy?: string; deleted?: boolean }
 export interface Capa extends Q { kind: 'capa'; title: string; why: string; act: string; prevent: string; sec: string; owner?: string; due: string; opened: string; done?: string; /** what must not come back */ watch?: { kind: string; code?: string } }
 export interface Close extends Q { kind: 'close'; date: string; at: number; by: string; gates: string[]; failed: string[] }
 export interface IsoAnswer extends Q { kind: 'iso'; a: 'yes' | 'part' | 'no' | 'na'; note?: string }
 export interface Cert extends Q { kind: 'cert'; std: string; edition: string; no: string; body: string; accreditor?: string; scope?: string; issued: string; expires: string; lastAudit?: string }
+/** An error that was corrected, kept for the daily report. */
+export interface Fix extends Q { kind: 'fix'; date: string; code: string; what: string; size: number; cause: string; text: string; prevent: string; auto: boolean; by: string; at: number; changes: Change[] }
 export interface Learn extends Q { kind: 'learn'; ok: number; no: number }

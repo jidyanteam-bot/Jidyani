@@ -225,7 +225,7 @@ textarea{resize:vertical;font-size:13px}
 @media print{
   @page{size:A4 landscape;margin:11mm}
   html,body{background:#fff;color:#111}body>*:not(#print){display:none!important}#print{display:block}
-  #print section+section{break-before:page}#print header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #c8102e;padding-bottom:8px;margin-bottom:10px}#print header b{color:#c8102e}#print h1{font-size:18px}#print p,#print small{color:#555;font-size:11px}#print small{text-align:end}
+  #print section+section{margin-top:26px}#print section.short{break-inside:avoid}#print header{break-after:avoid}#print header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #c8102e;padding-bottom:8px;margin-bottom:10px}#print header b{color:#c8102e}#print h1{font-size:18px}#print p,#print small{color:#555;font-size:11px}#print small{text-align:end}
   #print table{width:100%;border-collapse:collapse;font-size:10px}#print th{background:#27272a;color:#fff;font-weight:600;padding:6px 5px}#print td{padding:4px 5px;border-bottom:1px solid #ddd}#print .nu{text-align:center}#print .tx{text-align:start}#print tr{break-inside:avoid}#print thead{display:table-header-group}#print .neg{color:#c01530;font-weight:600}#print .pos{color:#8f5b00;font-weight:600}#print .tot td{font-weight:700;background:#f1f1f2}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
