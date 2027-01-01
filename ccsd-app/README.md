@@ -53,3 +53,7 @@ node test/phone.mjs # شاشات الصوت والكاميرا والباركو�
 ## Daily report in four parts (3.4)
 
 `core/daily.ts` builds the daily report as totals, details, performance, and errors with solutions and prevention, for the company and for each department, in Excel, PDF and CSV. Performance is judged against the last 30 recorded days (beyond two standard deviations). Corrections are kept as shared `fix` records and listed while the corrected value still stands.
+
+## Monthly and yearly reports in the same four parts (3.5)
+
+`core/period.ts` builds totals, details, performance, and errors for a month or a year; `report(who, period, part)` serves every span. Totals run from the opening of the first recorded day to the closing of the last. Details include each SKU by day (month) or by month (year). A change is called real only when the daily values of both periods show it (2.7 standard errors, at least 7 days each). The error log lists the 300 most important errors; the summaries count all of them. SKU details are kept for 400 days, so older days contribute their totals only, and the report says how many days had details.

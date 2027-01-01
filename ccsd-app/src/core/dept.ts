@@ -1,4 +1,4 @@
-/* Department, company, process and ISO reports. They are lists of tables, like every other report. */
+/* The tables that reports are built from, and the process and ISO reports. */
 import { activeProducts, calcSku } from './calc';
 import { L } from './i18n';
 import { check, checkCert, EDITIONS, type Std } from './iso';
@@ -16,9 +16,9 @@ export const stdList = Object.keys(EDITIONS) as Std[];
 export const answerName = (a: string | null) => ({ yes: L('مطبق', 'In place'), part: L('جزئي', 'Partly'), no: L('غير مطبق', 'Not in place'), na: L('لا ينطبق', 'Not applicable') } as Record<string, string>)[a ?? ''] ?? L('لم يُجب', 'Not answered');
 export const stateName = (s: CapaState) => ({ open: L('مفتوح', 'Open'), late: L('متأخر', 'Late'), check: L('قيد التحقق', 'Being verified'), good: L('فعّال', 'Effective'), back: L('عادت المشكلة', 'Problem came back') })[s];
 /** Last day of the period that has data: the point from which "recent" is measured. */
-const endOf = (p: Period, ds: DayM[]) => ds[ds.length - 1]?.date ?? (p.span === 'day' ? p.arg : today());
+export const endOf = (p: Period, ds: DayM[]) => ds[ds.length - 1]?.date ?? (p.span === 'day' ? p.arg : today());
 
-const periodLine = (p: Period, ds: DayM[]) => {
+export const periodLine = (p: Period, ds: DayM[]) => {
   const thin = ds.filter(d => d.thin).length, n = p.span === 'day' ? '' : ` · ${ds.length} ${L('يوم مسجل', 'recorded days')}`;
   return periodName(p) + n + (thin ? ` · ${L(`${thin} يوماً قديماً دون تفاصيل الأقسام`, `${thin} old days without department details`)}` : '');
 };
@@ -49,38 +49,17 @@ export function bySku(sec: Section, ds: DayM[], p: Period): Table | null {
   return { name: L('الأصناف', 'SKUs'), title: L(`${sec.name}: حسب الصنف`, `${sec.name}: by SKU`), sub: periodName(p) + (have.length < ds.length ? ` · ${L(`تفاصيل الأصناف متاحة لـ ${have.length} من ${ds.length} يوماً`, `SKU details kept for ${have.length} of ${ds.length} days`)}` : ''),
     cols: [c(L('الصنف', 'SKU'), 'text', 24), c(L('المجموعة', 'Group'), 'text', 22), ...sec.sku.map(x => c(x.l, x.v ? 'var' : 'num'))], rows, total: [L('الإجمالي', 'Total'), '', ...sec.sku.map((_, i) => rows.reduce((a, r) => a + Number(r[i + 2] ?? 0), 0))] };
 }
-function findings(ds: DayM[], kinds: string[] | undefined, title: string): Table {
-  const ps = problemsIn(ds, kinds), rows = ps.sort((a, b) => b.rpn.v - a.rpn.v || Math.abs(b.size) - Math.abs(a.size)).slice(0, 60);
-  return { name: L('الأخطاء', 'Errors'), title, sub: L(`${ps.length} خطأ${ds.length > 31 ? ' في آخر 31 يوماً مسجلاً' : ''}`, `${ps.length} errors${ds.length > 31 ? ' in the last 31 recorded days' : ''}`), cols: [c(L('التاريخ', 'Date'), 'text', 12), c(L('الصنف', 'SKU'), 'text', 22), c(L('المشكلة', 'Problem'), 'text', 24), c(L('الفرق', 'Size'), 'var'), c(L('السبب', 'Cause'), 'text', 38), c(L('مثبت', 'Proven'), 'text', 9), c(L('الإجراء الوقائي', 'Preventive action'), 'text', 46)],
-    rows: rows.map(x => [x.date, x.p.name, kindName(x.kind), x.size, x.causes[0]?.title ?? '', x.causes[0]?.proven ? L('نعم', 'Yes') : L('لا', 'No'), x.causes[0]?.prevent ?? '']) };
-}
 export function actions(to: string, sec?: Sec): Table {
   const open = listQ<Capa>('capa').filter(x => !sec || x.sec === sec), pro = proposals(to).filter(x => !sec || x.sec === sec);
   return { name: L('الإجراءات', 'Actions'), title: L('الإجراءات التصحيحية والوقائية', 'Corrective and preventive actions'), sub: L('المقترحات مبنية على آخر 30 يوماً', 'Proposals are based on the last 30 days'), cols: [c(L('الموضوع', 'Subject'), 'text', 40), c(L('السبب', 'Cause'), 'text', 38), c(L('الإجراء', 'Action'), 'text', 38), c(L('لمنع التكرار', 'Prevention'), 'text', 40), c(L('المسؤول', 'Owner'), 'text', 14), c(L('الموعد', 'Due'), 'text', 12), c(L('الحالة', 'State'), 'text', 14)],
     rows: [...open.map(x => [x.title, x.why, x.act, x.prevent, x.owner ?? '', x.due, stateName(capaState(x).s)]), ...pro.map(x => [x.title, x.why, x.act, x.prevent, '', '', L('مقترح', 'Proposed')])] };
 }
-const keep = (ts: (Table | null)[]) => ts.filter((t): t is Table => !!t && t.rows.length > 0);
-
-export function deptReport(id: Sec, p: Period): Table[] {
-  const sec = SECTIONS().find(s => s.id === id)!, ds = daysIn(p); if (!ds.length) return []; const q = before(p), was = daysIn(q), T = (t: Table | null) => t && { ...t, name: `${sec.name} ${t.name}` };
-  return keep([kpis(L('الأداء', 'Performance'), L(`تقرير ${sec.name}`, `${sec.name} report`), sec.ms, p, ds, was, q), series(L('التسلسل', 'Over time'), L(`${sec.name}: عبر الوقت`, `${sec.name}: over time`), sec.ms, p), bySku(sec, ds, p), sec.kinds.length ? findings(ds, sec.kinds, L(`${sec.name}: الأخطاء وأسبابها`, `${sec.name}: errors and causes`)) : null, actions(endOf(p, ds), id)].map(T));
-}
-export function allDepts(p: Period): Table[] { return SECTIONS().flatMap(s => deptReport(s.id, p)); }
+export const keep = (ts: (Table | null | undefined | false)[]) => ts.filter((t): t is Table => !!t && t.rows.length > 0);
 
 /** One line for each department, judged by its own checks. */
 export function scorecard(p: Period) {
   const ds = daysIn(p), was = daysIn(before(p));
   return SECTIONS().map(s => { const m = s.ms.find(x => x.k === s.main) ?? s.ms[0], n = (k: string) => ds.reduce((a, d) => a + (d.m[k] ?? 0), 0), q = s.check ? quality(n(s.check[0]), n(s.check[1])) : null; return { s, m, v: total(ds, m), ch: change(ds, was, m), q }; });
-}
-export function companyReport(p: Period): Table[] {
-  const ds = daysIn(p); if (!ds.length) return []; const q = before(p), was = daysIn(q), A = analyseProcesses(ds), sc = scorecard(p), ch = ['horeca', 'safia', 'csd'] as const, all = ds.reduce((a, d) => a + ch.reduce((t, k) => t + (d.m[k] ?? 0), 0), 0), full = ds.some(d => !d.thin);
-  const sku = bySku({ id: 'stock', name: L('الشركة', 'Company'), main: '', ms: [], kinds: [], sku: [{ l: L('إجمالي الصرف', 'Total issue'), get: k => k.gi }, { l: L('المرتجع', 'Returns'), get: k => k.J }, { l: L('التالف', 'Damage'), get: k => k.K }, { l: 'GRN', get: k => k.M }, { l: L('آخر رصيد فعلي', 'Last physical'), get: k => k.P, last: true }] }, ds, p); sku?.rows.sort((a, b) => Number(b[2]) - Number(a[2]));
-  return keep([
-    kpis(L('أداء الشركة', 'Company'), L('تقرير أداء الشركة', 'Company performance report'), COMPANY(), p, ds, was, q),
-    { name: L('بطاقة الأقسام', 'Scorecard'), title: L('أداء الأقسام', 'Department scorecard'), sub: periodLine(p, ds), cols: [c(L('القسم', 'Department'), 'text', 22), c(L('المؤشر', 'Measure'), 'text', 26), c(L('القيمة', 'Value')), c(L('التغير لليوم', 'Change per day'), 'pct'), c(L('فحوص', 'Checks')), c(L('أخطاء', 'Errors')), c(L('نسبة الخطأ', 'Error rate'), 'pct'), c(L('مستوى سيجما', 'Sigma level'))], rows: full ? sc.map(x => [x.s.name, x.m.l, x.v, x.ch, x.q?.checks ?? null, x.q?.checks ? x.q.defects : null, x.q?.rate ?? null, x.q?.sigma == null ? null : Math.round(x.q.sigma * 10) / 10]) : [] },
-    { name: L('حصص القنوات', 'Channel mix'), title: L('حصص القنوات', 'Channel mix'), sub: periodName(p), cols: [c(L('القناة', 'Channel'), 'text'), c(L('الكمية', 'Quantity')), c(L('الحصة', 'Share'), 'pct')], rows: all ? ch.map(k => { const v = ds.reduce((a, d) => a + (d.m[k] ?? 0), 0); return [{ horeca: 'Horeca', safia: 'Safia', csd: 'CSD' }[k], v, v / all]; }) : [] },
-    series(L('عبر الوقت', 'Over time'), L('أداء الشركة عبر الوقت', 'Company performance over time'), COMPANY(), p),
-    sku, full ? procTable(A) : null, findings(ds, undefined, L('أهم الأخطاء وأسبابها', 'Main errors and causes')), actions(endOf(p, ds))]);
 }
 const trendName = (t: number) => (t > 0 ? L('يسوء فعلاً', 'Really worse') : t < 0 ? L('يتحسن فعلاً', 'Really better') : L('لا تغير مؤكد', 'No certain change'));
 export function procTable(A: ReturnType<typeof analyseProcesses>): Table {

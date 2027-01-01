@@ -116,7 +116,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, x => ({ '&': '&am
 const show = (v: Cell, t: Col['t']) => v == null || v === '' ? '—' : typeof v === 'string' ? esc(v) : t === 'pct' ? pct(v) : t === 'var' ? (v === 0 ? '✓' : sgn(v)) : fmtq(v);
 export function toPrintHtml(ts: Table[]) {
   const row = (t: Table, r: Cell[], tag = '', n = -1) => `<tr class="${tag}">${r.map((v, i) => { const ty = t.types?.[n]?.[i] || t.cols[i].t; return `<td class="${ty === 'text' ? 'tx' : 'nu'} ${ty === 'var' && typeof v === 'number' && v ? (v < 0 ? 'neg' : 'pos') : typeof v === 'number' && v < 0 ? 'neg' : ''}"><bdi>${v === '' ? '' : show(v, ty)}</bdi></td>`; }).join('')}</tr>`;
-  return ts.map(t => `<section${t.rows.length <= 14 ? ' class="short"' : ''}><header><div><b>CocaCola SD</b><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></div><small>${esc(S.user?.name)}<br>${esc(new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</small></header>
+  return ts.map(t => `<section class="${t.rows.length <= 14 ? 'short' : ''}${t.cols.length > 18 ? ' dense' : ''}"><header><div><b>CocaCola SD</b><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></div><small>${esc(S.user?.name)}<br>${esc(new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</small></header>
     <table><thead><tr>${t.cols.map(x => `<th class="${x.t === 'text' ? 'tx' : 'nu'}">${esc(x.h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, n) => row(t, r, '', n)).join('')}${t.total ? row(t, t.total, 'tot') : ''}</tbody></table></section>`).join('');
 }
 

@@ -214,7 +214,7 @@ export function pareto(days: Map<string, Day>, products: Product[], to: string, 
   let run = 0; const causes = [...by].map(([k, e]) => ({ k, ...e })).sort((a, b) => b.size - a.size).map(e => ({ ...e, cum: total ? (run += e.size) / total : 0 }));
   return { causes, total, count, skus: [...sku].sort((a, b) => b[1] - a[1]).slice(0, 8) };
 }
-const TYPES = (): Record<string, string> => ({ slip: L('أخطاء كتابة', 'Typing slips'), dup: L('تسجيل مكرر', 'Recorded twice'), line: L('كمية على صنف آخر', 'Wrong SKU'), post: L('حركات لم تُرحّل في SAP', 'Not posted in SAP'), chronic: L('خلل متكرر في العملية', 'Repeating process fault'), open: L('سبب لم يُثبت بعد', 'Cause not proven yet'), dmg: L('التالف في العد', 'Damage in the count'), dmg2: L('التالف في العد', 'Damage in the count'), gp: L('GatePass خاطئ', 'Wrong GatePass') });
+export const TYPES = (): Record<string, string> => ({ slip: L('أخطاء كتابة', 'Typing slips'), dup: L('تسجيل مكرر', 'Recorded twice'), line: L('كمية على صنف آخر', 'Wrong SKU'), post: L('حركات لم تُرحّل في SAP', 'Not posted in SAP'), chronic: L('خلل متكرر في العملية', 'Repeating process fault'), open: L('سبب لم يُثبت بعد', 'Cause not proven yet'), dmg: L('التالف في العد', 'Damage in the count'), dmg2: L('التالف في العد', 'Damage in the count'), gp: L('GatePass خاطئ', 'Wrong GatePass') });
 /** Several explanations fit the figures equally well, so only the paper can decide between them. */
 export const rivals = (x: Problem) => x.causes.filter(c => c.proven && c.p > x.causes[0].p * .6).length > 1;
 /** Sure enough to correct without asking: explains all of it, a second independent figure agrees, and nothing else comes close. */

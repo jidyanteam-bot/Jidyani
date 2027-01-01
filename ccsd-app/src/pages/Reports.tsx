@@ -4,8 +4,9 @@ import { S, useApp } from '../core/store';
 import { L } from '../core/i18n';
 import { addDays, addMonths, fmtq, monthName, pct, sgn, shortDate, today } from '../core/util';
 import { COMPANY, SECTIONS, before, change, daysIn, isPct, periodName, total, type Measure, type Sec, type Span } from '../core/sections';
-import { allDepts, companyReport, deptReport, isoReport, processReport, steps } from '../core/dept';
-import { PARTS, PART_FILE, dailyDepts, dailyReport, dayErrors, partName, type Part } from '../core/daily';
+import { isoReport, processReport, steps } from '../core/dept';
+import { PARTS, PART_FILE, partName, type Part, type Who as Of } from '../core/daily';
+import { allDepts, errorsIn, report } from '../core/period';
 import { exportTables, type Format, type Table } from '../core/reports';
 import { Btn, Card, Empty, Seg, cx } from '../ui/kit';
 import { Columns } from '../ui/Chart';
@@ -24,19 +25,19 @@ export function TableView({ t }: { t: Table }) {
 export function Reports() {
   useApp(); const [who, setW] = useState(R.who), [span, setSp] = useState(R.span), [part, setPart] = useState(R.part), [busy, setBusy] = useState(false), secs = SECTIONS(), lang = document.documentElement.lang, now = today();
   const [arg, setArg] = useState(() => pick(R.span)); function pick(s: Span) { return s === 'day' ? S.date : s === 'month' ? S.date.slice(0, 7) : S.date.slice(0, 4); }
-  const p = { span, arg }, sec = secs.find(s => s.id === who), dated = who !== 'iso', daily = span === 'day' && who !== 'iso' && who !== 'process', perf = !daily || part === 'perf' || part === 'all';
+  const p = { span, arg }, sec = secs.find(s => s.id === who), dated = who !== 'iso', parts = who !== 'iso' && who !== 'process', perf = part === 'perf' || part === 'all';
   const step = (n: number) => setArg(span === 'day' ? addDays(arg, n) : span === 'month' ? addMonths(arg, n) : String(+arg + n)), end = arg >= (span === 'day' ? now : span === 'month' ? now.slice(0, 7) : now.slice(0, 4));
-  const key = [who, span, arg, part, S.dataV, S.qV, lang], tables = useMemo(() => (daily ? dailyReport(who as 'company' | Sec, arg, part) : who === 'company' ? companyReport(p) : who === 'process' ? processReport(p) : who === 'iso' ? isoReport() : deptReport(who, p)), key);
+  const key = [who, span, arg, part, S.dataV, S.qV, lang], tables = useMemo(() => (who === 'process' ? processReport(p) : who === 'iso' ? isoReport() : report(who as Of, p, part)), key);
   const ms = sec?.ms ?? COMPANY(), view = useMemo(() => { const ds = daysIn(p), was = daysIn(before(p)); return { k: ms.map(x => ({ x, v: total(ds, x), ch: change(ds, was, x) })), st: steps(p), n: ds.length }; }, key);
-  const err = useMemo(() => (daily && part === 'err' && view.n ? dayErrors(who as 'company' | Sec, arg) : null), key);
+  const err = useMemo(() => (parts && part === 'err' && view.n ? errorsIn(who as Of, p) : null), key);
   const main: Measure = sec ? sec.ms.find(x => x.k === sec.main) ?? sec.ms[0] : ms[0], name = who === 'company' ? 'Company' : who === 'process' ? 'Processes' : who === 'iso' ? 'ISO' : who[0].toUpperCase() + who.slice(1);
-  const out = async (f: Format, every = false) => { setBusy(true); try { await exportTables(`CCSD_${every ? 'Departments' : name}_${daily ? `Daily_${PART_FILE[part]}_` : ''}${dated || every ? arg : now}`, every ? (daily ? dailyDepts(arg, part) : allDepts(p)) : tables, f); } finally { setBusy(false); } };
+  const out = async (f: Format, every = false) => { setBusy(true); try { await exportTables(`CCSD_${every ? 'Departments' : name}_${parts ? `${{ day: 'Daily', month: 'Monthly', year: 'Yearly' }[span]}_${PART_FILE[part]}_` : ''}${dated || every ? arg : now}`, every ? allDepts(p, part) : tables, f); } finally { setBusy(false); } };
   return <div className="stack">
     <div className="row repbar">
       <select aria-label={L('التقرير', 'Report')} value={who} onChange={e => setW(R.who = e.target.value as Who)}><option value="company">{L('أداء الشركة ككل', 'Whole company')}</option><optgroup label={L('الأقسام', 'Departments')}>{secs.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup><optgroup label={L('الجودة', 'Quality')}><option value="process">{L('تحليل العمليات', 'Process analysis')}</option><option value="iso">{L('شهادات ISO والجاهزية', 'ISO certificates & readiness')}</option></optgroup></select>
       {dated && <><Seg label={L('الفترة', 'Period')} value={span} onChange={s => { R.span = s; setSp(s); setArg(s === 'day' ? (arg.length === 10 ? arg : S.date) : pick(s)); }} options={[['day', L('يومي', 'Daily')], ['month', L('شهري', 'Monthly')], ['year', L('سنوي', 'Yearly')]]} />
         <div className="datebar"><button aria-label={L('السابق', 'Previous')} onClick={() => step(-1)}><ChevronLeft className="flip" /></button><b className="dt">{periodName(p)}</b><button aria-label={L('التالي', 'Next')} disabled={end} onClick={() => step(1)}><ChevronRight className="flip" /></button></div></>}
-      {daily && <Seg label={L('نوع التقرير اليومي', 'Kind of daily report')} value={part} onChange={v => setPart(R.part = v)} options={[...PARTS, 'all' as const].map(k => [k, partName(k)])} />}
+      {parts && <Seg label={L('نوع التقرير', 'Kind of report')} value={part} onChange={v => setPart(R.part = v)} options={[...PARTS, 'all' as const].map(k => [k, partName(k)])} />}
       <div className="grow" />
       <Btn kind="pri" icon={FileSpreadsheet} disabled={busy || !tables.length} onClick={() => void out('xlsx')}>Excel</Btn><Btn icon={FileText} disabled={busy || !tables.length} onClick={() => void out('pdf')}>PDF</Btn><Btn icon={T2} disabled={busy || !tables.length} onClick={() => void out('csv')}>CSV</Btn>
       {dated && who !== 'process' && <Btn kind="ghost" icon={Layers} disabled={busy || !view.n} onClick={() => void out('xlsx', true)}>{L('كل الأقسام في ملف', 'All departments, one file')}</Btn>}

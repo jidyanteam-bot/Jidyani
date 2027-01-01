@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 // module scripts there, so the bundle is one classic deferred script.
 export default defineConfig({
   base: './',
-  define: { __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || '3.4.0') },
+  define: { __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || '3.5.0') },
   plugins: [react(), {
     name: 'classic-script', enforce: 'post',
     transformIndexHtml: (html: string) => html.replace(/<script type="module" crossorigin/g, '<script defer').replace(/<link rel="stylesheet" crossorigin/g, '<link rel="stylesheet"'),

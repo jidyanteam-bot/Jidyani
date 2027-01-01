@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs';
 import { sample } from './sample.mjs';
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }; };
 Object.assign(globalThis, { window: globalThis, localStorage: mem(), sessionStorage: mem(), scrollTo() {}, addEventListener() {}, document: { addEventListener() {}, documentElement: {} } });
-const st = await import('../src/core/store'), sec = await import('../src/core/sections'), pr = await import('../src/core/process'), dept = await import('../src/core/dept'), iso = await import('../src/core/iso'), spc = await import('../src/core/spc'), rca = await import('../src/core/rca'), calc = await import('../src/core/calc'), rep = await import('../src/core/reports'), daily = await import('../src/core/daily'), { addDays, today } = await import('../src/core/util');
+const st = await import('../src/core/store'), sec = await import('../src/core/sections'), pr = await import('../src/core/process'), dept = await import('../src/core/dept'), iso = await import('../src/core/iso'), spc = await import('../src/core/spc'), rca = await import('../src/core/rca'), calc = await import('../src/core/calc'), rep = await import('../src/core/reports'), daily = await import('../src/core/daily'), per = await import('../src/core/period'), { addDays, today } = await import('../src/core/util');
 type Cert = import('../src/core/types').Cert; type Capa = import('../src/core/types').Capa; type Day = import('../src/core/types').Day;
 const { S } = st, T = today(), Y = T.slice(0, 4);
 let seed = 11; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, int = (n: number) => Math.floor(rnd() * n);
@@ -34,13 +34,13 @@ describe('reports agree with the days', () => {
   });
   it('a month whose details were removed gives the same department totals', () => {
     const m = addDays(T, -70).slice(0, 7), p = { span: 'month' as const, arg: m }, was = sec.daysIn(p), gone = [...S.days.keys()].filter(d => d.startsWith(m)), keep = gone.map(d => S.days.get(d)!); gone.forEach(d => S.days.delete(d));
-    expect(sec.daysIn(p)).toEqual(was); for (const s of sec.SECTIONS()) expect(dept.deptReport(s.id, p).length, s.id).toBeGreaterThan(1); keep.forEach(d => S.days.set(d.date, d));
+    expect(sec.daysIn(p)).toEqual(was); for (const s of sec.SECTIONS()) for (const part of daily.PARTS) expect(per.report(s.id, p, part).length, `${s.id} ${part} archived`).toBeGreaterThan(part === 'sum' || part === 'perf' ? 1 : 0); for (const part of daily.PARTS) expect(per.report('company', p, part).length).toBeGreaterThan(1); keep.forEach(d => S.days.set(d.date, d));
   });
   it('every department, day, month and year, opens in Excel', async () => {
     for (const p of [{ span: 'day', arg: T }, { span: 'month', arg: addDays(T, -40).slice(0, 7) }, { span: 'year', arg: addDays(T, -40).slice(0, 4) }] as const) {
-      const all = dept.allDepts(p), co = dept.companyReport(p), pro = dept.processReport(p); for (const s of sec.SECTIONS()) expect(all.some(t => t.name.startsWith(s.name)), s.id + p.span).toBe(true);
+      const all = per.allDepts(p, 'all'), co = per.report('company', p, 'all'), pro = dept.processReport(p); for (const s of sec.SECTIONS()) expect(all.some(t => t.name.startsWith(s.name)), s.id + p.span).toBe(true);
       for (const t of [...all, ...co, ...pro]) { for (const r of [...t.rows, ...(t.total ? [t.total] : [])]) { expect(r.length, t.title).toBe(t.cols.length); for (const v of r) if (typeof v === 'number') expect(Number.isFinite(v), t.title).toBe(true); } }
-      expect(co.length).toBeGreaterThan(5); const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx([...all, ...co, ...pro], ExcelJS)).buffer as ArrayBuffer); expect(wb.worksheets.length).toBe(all.length + co.length + pro.length); expect(rep.toPrintHtml(co)).not.toMatch(/NaN|undefined|Infinity/);
+      expect(co.length).toBeGreaterThan(15); for (const w of ['company', ...sec.SECTIONS().map(s => s.id)] as import('../src/core/daily').Who[]) for (const part of daily.PARTS) expect(per.report(w, p, part).length, `${w} ${part} ${p.span}`).toBeGreaterThan(0); const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx([...all, ...co, ...pro], ExcelJS)).buffer as ArrayBuffer); expect(wb.worksheets.length).toBe(all.length + co.length + pro.length); expect(rep.toPrintHtml(co)).not.toMatch(/NaN|undefined|Infinity/);
     }
   }, 60000);
 });
@@ -64,6 +64,23 @@ describe('the daily report in four parts', () => {
     const e = () => daily.dayErrors('company', T), x = rca.problemsOf({ days: S.days, date: T, products: calc.activeProducts() })[0], c = x.causes[0]; expect(e().open).toMatchObject([{ kind: 'count', proven: true, size: 270 }]); expect(find(daily.dailyReport('company', T, 'err'), /الوقاية/).rows[0].slice(0, 3)).toEqual([c.prevent, 1, 270]);
     st.edit(c.fix!); await st.noteFix(x, c, true); expect(e()).toMatchObject({ open: [], fixed: [{ code: 'CC07', auto: true, text: c.fixText }] }); expect(find(daily.dailyReport('stock', T, 'err'), /صُححت/).rows.length).toBe(1); expect(daily.dayErrors('returns', T).fixed).toEqual([]);
     await st.undo(); expect(e().open.length).toBe(1); expect(e().fixed).toEqual([]); await st.flush(); S.days.clear(); keep.forEach((v, k) => S.days.set(k, v));
+  });
+});
+
+describe('the monthly and yearly report in four parts', () => {
+  const find = (ts: import('../src/core/reports').Table[], title: RegExp) => ts.find(t => title.test(t.title))!, n = (v: unknown) => Number(v ?? 0);
+  it('agrees with the days, and its parts with each other', () => {
+    for (const p of [{ span: 'month', arg: addDays(T, -40).slice(0, 7) }, { span: 'year', arg: addDays(T, -40).slice(0, 4) }] as const) {
+      const ds = sec.daysIn(p), sum = (k: string) => ds.reduce((a, d) => a + d.m[k], 0), s = per.report('company', p, 'sum'), f = per.report('company', p, 'full'), mv = find(s, /من الافتتاح إلى الإقفال/), last = ds[ds.length - 1].m;
+      for (const k of [1, 2]) { const v = mv.rows.map(r => n(r[k])); expect(v[0] - v[1] - v[2] - v[3] + v[4] + v[5] + v[6]).toBeCloseTo(n(mv.total![k])); } expect(mv.total!.slice(1, 3)).toEqual([last.O, last.P]);
+      expect(find(s, /القنوات/).rows.reduce((a, r) => a + n(r[3]), 0)).toBeCloseTo(sum('gi')); expect(n(find(s, /حسب المجموعة/).total![2])).toBeCloseTo(sum('gi'));
+      for (const [t, k] of [[/إجمالي الصرف لكل صنف/, 'gi'], [/المرتجع لكل صنف/, 'J']] as const) { const m = find(f, t); expect(n(m.total![m.total!.length - 1])).toBeCloseTo(sum(k)); expect(m.cols.length).toBe(dept.steps(p).length + 2); }
+      const e = per.errorsIn('company', p), r = per.report('company', p, 'err'), days = ds.reduce((a, d) => a + daily.dayErrors('company', d.date).open.length, 0); expect(e.open.length).toBe(days); for (const t of [/خلاصة/, /الأخطاء في كل/]) expect(find(r, t).total![1]).toBe(days); expect(find(r, /الأسباب/).rows.reduce((a, x) => a + n(x[1]), 0)).toBe(days); expect(n(find(r, /الأسباب/).rows.at(-1)![4])).toBeCloseTo(1); expect(find(r, /سجل الأخطاء/).rows.length).toBe(Math.min(300, days));
+    }
+  });
+  it('a change is called real only when the days show it', () => {
+    const x = sec.COMPANY().find(m => m.k === 'rd')!, mk = (m: number, k = 26) => Array.from({ length: k }, (_, i) => ({ date: `d${i}`, m: { rd: m + (rnd() - .5) * 20 } })); let f = 0; for (let i = 0; i < 400; i++) if (per.compare(x, mk(50), mk(50)) !== 'لا تغير مؤكد') f++; expect(f / 400).toBeLessThan(.03);
+    expect(per.compare(x, mk(80), mk(50))).toBe('تراجع فعلي'); expect(per.compare(x, mk(20), mk(50))).toBe('تحسن فعلي'); expect(per.compare(x, mk(80, 5), mk(50))).toBe('بيانات غير كافية');
   });
 });
 
@@ -100,4 +117,4 @@ it('one undone correction makes that kind ask first', async () => {
   const o = () => { const x = rca.problemsOf({ days: new Map<string, Day>([[addDays(T, -1), { date: addDays(T, -1), ts: {}, data: { CC01: { bo: 1250, po: 1250 } } }], [T, { date: T, ts: {}, data: { CC01: { bo: 1250, po: 1520 } } }]]), date: T, products: calc.activeProducts() }).find(y => y.kind === 'count')!; return rca.certain(x); };
   expect(o()).toBe(true); await st.teach('slip', false); expect(o()).toBe(false); for (let i = 0; i < 12; i++) await st.teach('slip', true); expect(o()).toBe(true);
 });
-it('analysis of a full year stays quick', () => { const t = performance.now(); dept.companyReport({ span: 'year', arg: Y }); dept.processReport({ span: 'year', arg: Y }); const ms = performance.now() - t; console.log(`year ${ms.toFixed(0)} ms`); expect(ms).toBeLessThan(4000); void fs; });
+it('analysis of a full year stays quick', () => { const t = performance.now(); per.report('company', { span: 'year', arg: addDays(T, -40).slice(0, 4) }, 'all'); per.allDepts({ span: 'year', arg: addDays(T, -40).slice(0, 4) }, 'all'); dept.processReport({ span: 'year', arg: Y }); const ms = performance.now() - t; console.log(`year ${ms.toFixed(0)} ms`); expect(ms).toBeLessThan(4000); void fs; });

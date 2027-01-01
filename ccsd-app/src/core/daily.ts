@@ -1,8 +1,9 @@
-/* The daily report comes in four parts, each complete by itself: totals, details, performance, and errors with their
-   solutions and prevention. Every part exists for the whole company and for each department. */
+/* Reports come in four parts, each complete by itself: totals, details, performance, and errors with their solutions
+   and prevention. Every part exists for the whole company and for each department. This file holds the parts of one day
+   and what they share with a month or a year, which are in period.ts. */
 import { activeProducts, calcDay, calcG5, calcSku, TRIP_F } from './calc';
 import { analyse } from './analytics';
-import { actions, bySku, c, kpis, series } from './dept';
+import { actions, bySku, c, keep, kpis, series } from './dept';
 import { L } from './i18n';
 import { PROCS, analyseProcesses, gates, kindName } from './process';
 import { BONES, certain, problemsOf, rivals, type Problem } from './rca';
@@ -11,7 +12,7 @@ import { COMPANY, SECTIONS, before, daysIn, isPct, total, type DayM, type Measur
 import { quality, worse } from './spc';
 import { S, listQ } from './store';
 import { N, addDays, blank, diffDays, longDate, pct } from './util';
-import type { Fix, Num } from './types';
+import type { Day, Fix, Num } from './types';
 
 export type Part = 'sum' | 'full' | 'perf' | 'err';
 export const PARTS: Part[] = ['sum', 'full', 'perf', 'err'];
@@ -20,8 +21,7 @@ export const PART_FILE = { sum: 'Totals', full: 'Details', perf: 'Performance', 
 export type Who = 'company' | Sec;
 
 type Cell = Table['rows'][number][number];
-const P = (arg: string): Period => ({ span: 'day', arg }), sumOf = (rows: Cell[][], n: number, from = 1) => Array.from({ length: n - from }, (_, i) => rows.reduce((a, r) => a + N(r[i + from]), 0));
-const keep = (ts: (Table | null | undefined | false)[]) => ts.filter((t): t is Table => !!t && t.rows.length > 0);
+const P = (arg: string): Period => ({ span: 'day', arg }); export const sumOf = (rows: Cell[][], n: number, from = 1) => Array.from({ length: n - from }, (_, i) => rows.reduce((a, r) => a + N(r[i + from]), 0));
 /** The recorded days among the 30 before this one: what is usual. */
 const recent = (date: string): DayM[] => [addDays(date.slice(0, 7) + '-01', -1).slice(0, 7), date.slice(0, 7)].flatMap(arg => daysIn({ span: 'month', arg })).filter(d => d.date < date && diffDays(d.date, date) <= 30);
 
@@ -86,34 +86,45 @@ function performance(who: Who, date: string, sec?: Section): Table[] {
 }
 
 /* ---------- 4. errors, solutions, prevention ---------- */
-const FIELDS: Partial<Record<Sec, string[]>> = { wave: ['ndH', 'ndS', 'ndC'], horeca: ['ndH', 'iH'], safia: ['ndS', 'iS'], csd: ['ndC', 'iC'], lkd: ['lkd'], kd: ['kd'], depot: ['dpt'], receiving: ['grn'], depts: ['dep'] };
+export const FIELDS: Partial<Record<Sec, string[]>> = { wave: ['ndH', 'ndS', 'ndC'], horeca: ['ndH', 'iH'], safia: ['ndS', 'iS'], csd: ['ndC', 'iC'], lkd: ['lkd'], kd: ['kd'], depot: ['dpt'], receiving: ['grn'], depts: ['dep'] };
 /** A department that has no check of its own owns the errors whose main cause lies in its figures. */
 const mine = (x: Problem, sec?: Section) => { if (!sec) return true; if (sec.kinds.length) return sec.kinds.includes(x.kind); const f = FIELDS[sec.id], k = x.causes[0]; return !!f && !!k && (k.fix?.some(c => f.includes(c.f)) || (k.id.startsWith('post:') && k.id.slice(5).split('+').some(n => f.includes(n)))); };
 const level = (x: Problem) => (x.rpn.v >= 120 ? L('عالية', 'High') : x.rpn.v >= 50 ? L('متوسطة', 'Medium') : L('منخفضة', 'Low'));
 /** Corrections recorded for the day whose value still stands; one that was undone or overwritten is not listed. */
 const fixesOf = (date: string) => listQ<Fix>('fix').filter(f => f.date === date && f.changes.every(h => { const v = S.days.get(date)?.data[h.code]?.[h.f]; return ((h.i == null ? v : Array.isArray(v) ? v[h.i] : null) ?? null) === (h.val ?? null); })).sort((a, b) => a.at - b.at);
-interface Open { kind: string; name: string; size: number; title: string; cause: string; root: string; sure: string; act: string; fix: string; prevent: string; bone: string; pri: string; proven: boolean }
+/** The errors of a day, kept until something changes: a year's report asks for hundreds of days, once for each department. */
+let memo = { sig: '', days: new Map<string, { d?: Day; y?: Day; ps: Problem[] }>() };
+export function problemsOn(date: string): Problem[] {
+  const sig = [S.dataV, S.qV, document.documentElement.lang].join(), d = S.days.get(date), y = S.days.get(addDays(date, -1)); if (memo.sig !== sig) memo = { sig, days: new Map() };
+  const m = memo.days.get(date); if (m && m.d === d && m.y === y) return m.ps;
+  const ps = problemsOf({ days: S.days, date, products: activeProducts() }); memo.days.set(date, { d, y, ps }); return ps;
+}
+export interface Open { date: string; /** the same fault on the same item, whatever the day */ same: string; type: string; rpn: number; kind: string; name: string; size: number; title: string; cause: string; root: string; sure: string; act: string; fix: string; prevent: string; bone: string; pri: string; proven: boolean }
 export function dayErrors(who: Who, date: string): { open: Open[]; fixed: Fix[] } {
   const sec = SECTIONS().find(s => s.id === who), B = BONES(), d = S.days.get(date);
-  const open: Open[] = problemsOf({ days: S.days, date, products: activeProducts() }).filter(x => mine(x, sec)).map(x => { const k = x.causes[0]; return { kind: x.kind, name: x.p.name, size: x.size, title: x.title, cause: k.title, root: k.whys[k.proven ? k.whys.length - 1 : Math.min(2, k.whys.length - 1)].a, /* beyond the third step an unproven chain is the same for every error */ sure: !k.proven ? L('محتمل', 'Possible') : rivals(x) ? L('الورقة تحسم', 'Paper decides') : certain(x) ? L('مؤكد', 'Certain') : L('مثبت', 'Proven'), act: k.act, fix: k.fixText ?? '', prevent: k.prevent, bone: B[k.bone], pri: level(x), proven: k.proven }; });
-  if (!sec || sec.id === 'g5') { const z = calcG5(d); for (const [l, rs] of [[L('ممتلئ', 'Full'), z.full], [L('فارغ', 'Empty'), z.empty]] as const) for (const x of rs) if (x.v && z.has) open.push({ kind: 'g5', name: L(`5 جالون ${l}`, `5 Gallon ${l}`), size: x.v, title: L(`فرق ${x.l}`, `${x.l} variance`), cause: L('السجل لا يطابق SAP', 'The record differs from SAP'), root: L('لا تكفي الأرقام لتحديد السبب', 'The figures cannot tell the cause'), sure: L('محتمل', 'Possible'), act: L('أعد العد وقارنه بالإيصال ثم بحركة SAP', 'Count again, then compare with the receipt and the SAP movement'), fix: '', prevent: L('طابق الممتلئ والفارغ مع الإيصال قبل مغادرة السيارة', 'Match full and empty with the receipt before the truck leaves'), bone: B.measure, pri: Math.abs(x.v) >= 100 ? L('عالية', 'High') : L('متوسطة', 'Medium'), proven: false }); }
+  const open: Open[] = problemsOn(date).filter(x => mine(x, sec)).map(x => { const k = x.causes[0], type = k.proven ? k.id.split(':')[0] : 'open'; return { date, type, same: `${x.kind}|${x.p.code}|${type}`, rpn: x.rpn.v, kind: x.kind, name: x.p.name, size: x.size, title: x.title, cause: k.title, root: k.whys[k.proven ? k.whys.length - 1 : Math.min(2, k.whys.length - 1)].a, /* beyond the third step an unproven chain is the same for every error */ sure: !k.proven ? L('محتمل', 'Possible') : rivals(x) ? L('الورقة تحسم', 'Paper decides') : certain(x) ? L('مؤكد', 'Certain') : L('مثبت', 'Proven'), act: k.act, fix: k.fixText ?? '', prevent: k.prevent, bone: B[k.bone], pri: level(x), proven: k.proven }; });
+  if (!sec || sec.id === 'g5') { const z = calcG5(d); for (const [l, rs] of [[L('ممتلئ', 'Full'), z.full], [L('فارغ', 'Empty'), z.empty]] as const) for (const x of rs) if (x.v && z.has) open.push({ date, type: 'open', same: `g5|${l}|${x.l}`, rpn: Math.abs(x.v) >= 100 ? 120 : 50, kind: 'g5', name: L(`5 جالون ${l}`, `5 Gallon ${l}`), size: x.v, title: L(`فرق ${x.l}`, `${x.l} variance`), cause: L('السجل لا يطابق SAP', 'The record differs from SAP'), root: L('لا تكفي الأرقام لتحديد السبب', 'The figures cannot tell the cause'), sure: L('محتمل', 'Possible'), act: L('أعد العد وقارنه بالإيصال ثم بحركة SAP', 'Count again, then compare with the receipt and the SAP movement'), fix: '', prevent: L('طابق الممتلئ والفارغ مع الإيصال قبل مغادرة السيارة', 'Match full and empty with the receipt before the truck leaves'), bone: B.measure, pri: Math.abs(x.v) >= 100 ? L('عالية', 'High') : L('متوسطة', 'Medium'), proven: false }); }
   const rank = [L('عالية', 'High'), L('متوسطة', 'Medium'), L('منخفضة', 'Low')]; open.sort((a, b) => rank.indexOf(a.pri) - rank.indexOf(b.pri));
   const of = FIELDS[who as Sec]; return { open, fixed: fixesOf(date).filter(f => !sec || (sec.kinds.length ? sec.kinds.includes(f.what) : !!of && f.changes.some(h => of.includes(h.f)))) };
 }
-function errors(who: Who, date: string, sec?: Section): Table[] {
-  const sub = longDate(date), { open, fixed } = dayErrors(who, date), nameOf = (code: string) => S.products.find(p => p.code === code)?.name ?? code, kn = (k: string) => (k === 'g5' ? L('فرق 5 جالون', '5 Gallon variance') : kindName(k)), name = sec?.name ?? L('الشركة', 'Company');
-  const kinds = sec ? (sec.kinds.length ? sec.kinds : sec.id === 'g5' ? ['g5'] : [...new Set([...open.map(x => x.kind), ...fixed.map(f => f.what)])]) : ['count', 'neg', 'ret', 'book', 'flow', 'g5'];
-  const sum = kinds.map(k => { const o = open.filter(x => x.kind === k); return [kn(k), o.length, o.reduce((a, x) => a + Math.abs(x.size), 0), o.filter(x => x.proven).length, o.filter(x => x.pri === L('عالية', 'High')).length, fixed.filter(f => f.what === k).length] as Cell[]; });
+const nameOf = (code: string) => S.products.find(p => p.code === code)?.name ?? code;
+export const kindLabel = (k: string) => (k === 'g5' ? L('فرق 5 جالون', '5 Gallon variance') : kindName(k));
+export const kindsOf = (sec: Section | undefined, open: Open[], fixed: Fix[]) => (sec ? (sec.kinds.length ? sec.kinds : sec.id === 'g5' ? ['g5'] : [...new Set([...open.map(x => x.kind), ...fixed.map(f => f.what)])]) : ['count', 'neg', 'ret', 'book', 'flow', 'g5']);
+export const correctedTable = (fixed: Fix[], sub: string, dated = false): Table => ({ name: L('ما صُحح', 'Corrected'), title: L('أخطاء صُححت', 'Errors corrected'), sub, cols: [c(dated ? L('التاريخ', 'Date') : L('الوقت', 'Time'), 'text', 12), c(L('الصنف', 'SKU'), 'text', 20), c(L('الخطأ', 'Error'), 'text', 18), c(L('السبب', 'Cause'), 'text', 38), c(L('التصحيح', 'Correction'), 'text', 38), c(L('بواسطة', 'By'), 'text', 16)], rows: fixed.map(f => [dated ? f.date : new Date(f.at).toTimeString().slice(0, 5), nameOf(f.code), kindLabel(f.what), f.cause, f.text, f.auto ? L('التطبيق تلقائياً', 'The app') : f.by]) });
+export function preventionTable(open: Open[], fixed: Fix[], sub: string): Table {
   const by = new Map<string, { n: number; size: number; names: Set<string>; bones: Set<string>; why: Set<string> }>(), add = (prevent: string, nm: string, size: number, bone: string, why: string) => { if (!prevent) return; const e = by.get(prevent) ?? { n: 0, size: 0, names: new Set(), bones: new Set(), why: new Set() }; e.n++; e.size += Math.abs(size); e.names.add(nm); if (bone) e.bones.add(bone); e.why.add(why); by.set(prevent, e); };
   for (const x of open) add(x.prevent, x.name, x.size, x.bone, x.root); for (const f of fixed) add(f.prevent, nameOf(f.code), f.size, '', f.cause);
   const list = (s: Set<string>, n: number) => { const a = [...s].map(x => `\u2068${x}\u2069`); return a.slice(0, n).join(L('، ', ', ')) + (a.length > n ? L(` و${a.length - n} غيرها`, ` and ${a.length - n} more`) : ''); };
-  const todo = actions(date, sec?.id);
+  return { name: L('الوقاية', 'Prevention'), title: L('اقتراحات الوقاية', 'How to prevent these errors'), sub: `${sub} · ${L('مرتبة حسب عدد الأخطاء التي تمنعها', 'ordered by how many errors each one prevents')}`, cols: [c(L('الإجراء الوقائي', 'Preventive action'), 'text', 46), c(L('أخطاء يمنعها', 'Errors prevented')), c(L('مجموع الفروقات', 'Total difference')), c(L('يعالج', 'Addresses'), 'text', 46), c(L('المجال', 'Area'), 'text', 18), c(L('الأصناف', 'SKUs'), 'text', 40)], rows: [...by].sort((a, b) => b[1].n - a[1].n || b[1].size - a[1].size).map(([p, e]) => [p, e.n, e.size, list(e.why, 2), list(e.bones, 3), list(e.names, 4)]) };
+}
+export const planTable = (to: string, sec?: Section): Table => ({ ...actions(to, sec?.id), name: L('خطة العمل', 'Action plan'), title: L('خطة الإجراءات التصحيحية والوقائية', 'Corrective and preventive plan') });
+function errors(who: Who, date: string, sec?: Section): Table[] {
+  const sub = longDate(date), { open, fixed } = dayErrors(who, date), name = sec?.name ?? L('الشركة', 'Company');
+  const kinds = kindsOf(sec, open, fixed), sum = kinds.map(k => { const o = open.filter(x => x.kind === k); return [kindLabel(k), o.length, o.reduce((a, x) => a + Math.abs(x.size), 0), o.filter(x => x.proven).length, o.filter(x => x.pri === L('عالية', 'High')).length, fixed.filter(f => f.what === k).length] as Cell[]; });
   return keep([
     { name: L('خلاصة الأخطاء', 'Summary'), title: L(`${name}: خلاصة أخطاء اليوم`, `${name}: errors of the day`), sub: `${sub} · ${L(`قائم: ${open.length}، صُحح: ${fixed.length}`, `Open: ${open.length}, corrected: ${fixed.length}`)}`, cols: [c(L('النوع', 'Type'), 'text', 24), c(L('قائم', 'Open')), c(L('مجموع الفروقات', 'Total difference')), c(L('سببه مثبت', 'Cause proven')), c(L('أولوية عالية', 'High priority')), c(L('صُحح', 'Corrected'))], rows: sum.length ? sum : [[L('لا أخطاء', 'No errors'), 0, 0, 0, 0, 0]], total: [L('الإجمالي', 'Total'), ...sumOf(sum, 6)] },
     { name: L('الأخطاء وحلولها', 'Errors'), title: L('الأخطاء وأسبابها وحلولها', 'Errors, causes and solutions'), sub: `${sub} · ${L('الأهم أولاً', 'Most important first')}`, cols: [c(L('الأولوية', 'Priority'), 'text', 10), c(L('الصنف', 'SKU'), 'text', 20), c(L('الخطأ', 'Error'), 'text', 24), c(L('الفرق', 'Size'), 'var'), c(L('السبب', 'Cause'), 'text', 36), c(L('السبب الجذري المرجح', 'Likely root cause'), 'text', 36), c(L('الإثبات', 'Evidence'), 'text', 12), c(L('الحل', 'Solution'), 'text', 38), c(L('التصحيح المقترح', 'Proposed correction'), 'text', 34)], rows: open.map(x => [x.pri, x.name, x.title, x.size, x.cause, x.root, x.sure, x.act, x.fix]) },
-    { name: L('ما صُحح', 'Corrected'), title: L('أخطاء صُححت', 'Errors corrected'), sub, cols: [c(L('الوقت', 'Time'), 'text', 10), c(L('الصنف', 'SKU'), 'text', 20), c(L('الخطأ', 'Error'), 'text', 18), c(L('السبب', 'Cause'), 'text', 38), c(L('التصحيح', 'Correction'), 'text', 38), c(L('بواسطة', 'By'), 'text', 16)], rows: fixed.map(f => [new Date(f.at).toTimeString().slice(0, 5), nameOf(f.code), kn(f.what), f.cause, f.text, f.auto ? L('التطبيق تلقائياً', 'The app') : f.by]) },
-    { name: L('الوقاية', 'Prevention'), title: L('اقتراحات الوقاية من أخطاء اليوم', 'How to prevent these errors'), sub: L('مرتبة حسب عدد الأخطاء التي تمنعها', 'Ordered by how many errors each one prevents'), cols: [c(L('الإجراء الوقائي', 'Preventive action'), 'text', 46), c(L('أخطاء يمنعها', 'Errors prevented')), c(L('مجموع الفروقات', 'Total difference')), c(L('يعالج', 'Addresses'), 'text', 46), c(L('المجال', 'Area'), 'text', 18), c(L('الأصناف', 'SKUs'), 'text', 40)], rows: [...by].sort((a, b) => b[1].n - a[1].n || b[1].size - a[1].size).map(([p, e]) => [p, e.n, e.size, list(e.why, 2), list(e.bones, 3), list(e.names, 4)]) },
-    { ...todo, name: L('خطة العمل', 'Action plan'), title: L('خطة الإجراءات التصحيحية والوقائية', 'Corrective and preventive plan') },
+    correctedTable(fixed, sub), preventionTable(open, fixed, sub), planTable(date, sec),
     !sec && { name: L('بوابة الإقفال', 'Closing gate'), title: L('فحوص إقفال اليوم', 'Checks before closing the day'), sub, cols: [c(L('الفحص', 'Check'), 'text', 40), c(L('النتيجة', 'Result'), 'text', 14), c(L('التفصيل', 'Detail'), 'text', 24)], rows: gates(date).map(g => [g.name, g.ok ? L('ناجح', 'Passed') : L('لم ينجح', 'Failed'), g.info]) }]);
 }
 
@@ -122,4 +133,3 @@ export function dailyReport(who: Who, date: string, part: Part | 'all'): Table[]
   if (!daysIn(P(date)).length) return []; const sec = SECTIONS().find(s => s.id === who);
   return (part === 'all' ? PARTS : [part]).flatMap(k => BUILD[k](who, date, sec).map(t => (part === 'all' ? { ...t, title: `${partName(k)}: ${t.title}` } : t)));
 }
-export const dailyDepts = (date: string, part: Part | 'all') => SECTIONS().flatMap(s => dailyReport(s.id, date, part).map(t => ({ ...t, name: `${s.name} ${t.name}`, title: t.title.includes(s.name) ? t.title : `${s.name}: ${t.title}` })));
