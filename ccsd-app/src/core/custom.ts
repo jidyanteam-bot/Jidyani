@@ -14,7 +14,7 @@ import type { Row } from './types';
 type Cell = Table['rows'][number][number];
 export interface Item { id: string; l: string; get?: Get; /** kept for days whose details are gone */ old?: Old; /** a balance: the first or last day counts, not the sum */ at?: 'first' | 'last'; v?: boolean }
 export type Depth = 'sum' | 'full' | 'both';
-export const depthName = (d: Depth) => ({ sum: L('مجاميع', 'Totals'), full: L('تفصيلي', 'Detailed'), both: L('الاثنان', 'Both') })[d];
+export const depthName = (d: Depth) => ({ sum: L('مجاميع', 'Totals'), full: L('تفصيلي', 'Detailed'), both: L('مجاميع وتفصيلي', 'Totals and details') })[d];
 const raw = (f: keyof Row): Get => (_, r) => (r[f] == null ? null : N(r[f] as number)), loads = (f: 'lkd' | 'kd' | 'dpt'): Get => (_, r) => (Array.isArray(r[f]) ? (r[f] as unknown[]).filter(v => N(v)).length : 0);
 export const ITEMS = (): { l: string; items: Item[] }[] => [
   { l: L('الحركة', 'Movement'), items: [{ id: 'GRN', l: L('الاستلام GRN', 'Received GRN'), get: k => k.M, old: 'grn' }, { id: 'Issue', l: L('إجمالي الصرف', 'Total issue'), get: k => k.gi, old: 'gi' }, { id: 'Wave', l: L('موجة الغد', 'Next-day wave'), get: k => k.D }, { id: 'IntraDay', l: L('صرف اليوم', 'Intra-day issue'), get: k => k.E }, { id: 'Dept', l: L('صرف الأقسام', 'Department issue'), get: k => k.N }] },
