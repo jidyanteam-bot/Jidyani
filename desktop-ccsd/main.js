@@ -1,6 +1,6 @@
 // CocaCola SD for Windows: native window, files, PDF and automatic backups around the page built in ../ccsd-app.
 // Data stays in the app's own storage (IndexedDB under %APPDATA%\CocaCola SD) and survives updates.
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, Tray } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } = require('electron');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -9,6 +9,9 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const { Hub, ask, PORT } = require('./link');
+const { Engine } = require('./engines');
+const { Native } = require('./native');
+const hello = require('./hello');
 
 const PAGE = path.join(__dirname, 'app', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
@@ -18,7 +21,7 @@ const colors = (dark) => (dark ? { color: '#111214', symbolColor: '#f1f0ef' } : 
 
 let win = null;
 let closing = false;
-let tray = null;
+let native = null;
 let hub = null;
 const startHidden = process.argv.includes('--hidden');
 const savedPaths = new Set(); // only files this app wrote can be revealed
@@ -34,7 +37,6 @@ const isBackup = (n) => n === path.basename(n) && n.endsWith('.json');
 function readState() {
   try {
     const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
-    const { screen } = require('electron');
     const a = screen.getDisplayMatching(s).workArea; // the saved monitor may be gone
     const on = s.x < a.x + a.width - 80 && s.x + s.width > a.x + 80 && s.y >= a.y - 10 && s.y < a.y + a.height - 60;
     return { width: s.width, height: s.height, ...(on ? { x: s.x, y: s.y } : {}), max: s.max, dark: s.dark, zoom: s.zoom };
@@ -60,7 +62,8 @@ function createWindow() {
   });
   const wc = win.webContents;
   win.once('ready-to-show', () => { if (startHidden && keepRunning()) return toTray(); if (s.max) win.maximize(); win.show(); });
-  wc.once('did-finish-load', () => { if (s.zoom) wc.setZoomLevel(s.zoom); });
+  wc.on('did-start-loading', () => hear(false));
+  wc.once('did-finish-load', () => { const v = goal(process.argv); if (v) go(v); if (s.zoom) wc.setZoomLevel(s.zoom); });
   win.loadFile(PAGE);
 
   // The window never leaves the app; websites open in the normal browser.
@@ -94,33 +97,28 @@ function createWindow() {
     saveState();
     if (keepRunning()) { flush(); return toTray(); }
     closing = true;
-    flush().finally(() => win.destroy());
+    flush().finally(() => { native?.stop(); win.destroy(); });
   });
   win.on('closed', () => { win = null; });
   wc.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && !closing) wc.reload(); });
 }
 
 /* ---------- direct link with phones ---------- */
-const keepRunning = () => !!(hub?.enabled && hub.meta.background);
+const keepRunning = () => !!(native?.p.background || (hub?.enabled && hub.meta.background));
 function showWindow() {
   if (!win) return createWindow();
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
-  tray?.destroy(); tray = null;
 }
-/** The window closes but the link keeps serving the phones; the icon near the clock brings it back. */
-function toTray() {
-  win.hide();
-  if (tray) return;
-  tray = new Tray(path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
-  tray.setToolTip('CocaCola SD');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'فتح CocaCola SD', click: showWindow }, { type: 'separator' }, { label: 'خروج', click: quit }]));
-  tray.on('click', showWindow);
-}
-function quit() { closing = true; flush().finally(() => { tray?.destroy(); win?.destroy(); app.quit(); }); }
+/** The window closes, the link and the reminder go on; the icon near the clock brings it back. */
+function toTray() { hear(false); win.hide(); }
+function quit() { closing = true; flush().finally(() => { native?.stop(); win?.destroy(); app.quit(); }); }
+const VIEWS = ['link', 'home', 'entry', 'returns', 'causes', 'quality', 'reports', 'analytics', 'products', 'archive', 'settings'];
+const goal = (argv) => { const v = argv.find((a) => a.startsWith('--go='))?.slice(5); return VIEWS.includes(v) ? v : ''; };
+const go = (v) => win?.webContents.send('go', v);
 function setBackground(on) {
   hub.meta.background = !!on; hub.saveMeta();
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] });
+  native.login();
 }
 /** Allows the link's port, from the local network only. Windows shows its own administrator question first. */
 function firewall() {
@@ -178,7 +176,7 @@ handle('pdf', async (name, landscape) => {
 });
 handle('reveal', (p) => { if (savedPaths.has(p)) shell.showItemInFolder(p); });
 handle('openUrl', (u) => { if (isHttps(u)) return shell.openExternal(u); });
-handle('setDark', (d) => { isDark = !!d; win.setTitleBarOverlay?.({ ...colors(isDark), height: BAR }); win.setBackgroundColor(colors(isDark).color); });
+handle('setDark', (d) => { isDark = !!d; native?.paint(); win.setTitleBarOverlay?.({ ...colors(isDark), height: BAR }); win.setBackgroundColor(colors(isDark).color); });
 handle('autoBackup', async (name, text) => {
   const n = safeName(name);
   if (!isBackup(n)) return false;
@@ -201,7 +199,7 @@ handle('readBackup', (name) => { if (!isBackup(String(name))) throw new Error('n
 handle('openBackups', async () => { await fsp.mkdir(backupDir(), { recursive: true }); return shell.openPath(backupDir()); });
 
 handle('linkHost', async (action) => {
-  if (action === 'start') await hub.start();
+  if (action === 'start') { const first = !hub.enabled; await hub.start(); if (first) setBackground(true); } // the link lasts until someone ends it, also after the window is closed
   else if (action === 'rotate') hub.rotate();
   else if (action === 'stop') { if (hub.enabled) setBackground(false); await hub.stop(); }
   return hub.info();
@@ -211,17 +209,53 @@ handle('linkLocal', async (m) => { if (!hub.server) return { err: 'OFFLINE' }; t
 handle('linkAsk', async (link, text) => { try { return await ask(link, String(text)); } catch (e) { return JSON.stringify({ err: e.code || 'OFFLINE' }); } });
 handle('linkBackground', (on) => { if (on !== undefined && hub.enabled) setBackground(on); return keepRunning(); });
 handle('firewall', firewall);
+/* ---------- recognition: speech, paper, screens, barcodes ---------- */
+const AI = app.isPackaged ? path.join(process.resourcesPath, 'ai') : path.join(__dirname, 'ai');
+const speech = new Engine('speech.js', AI, (m) => { if (speech.busy || m.type === 'error') win?.webContents.send('heard', m.type, m.value); });
+const vision = new Engine('vision.js', AI);
+function hear(on) { if (!on && !speech.busy) return; speech.busy = !!on; if (on) speech.send({ op: 'start' }); else if (speech.child) speech.send({ op: 'stop' }); }
+handle('hear', hear);
+ipcMain.on('sound', (e, samples) => { if (mine(e) && speech.busy && samples instanceof Float32Array && samples.length <= 65536) speech.send({ op: 'sound', samples }); });
+const small = (b) => { if (!(b instanceof Uint8Array) || b.length > 80e6) throw new Error('size'); return b; };
+handle('read', (b) => vision.ask('read', small(b)));
+handle('readPdf', (b) => vision.ask('pdf', small(b)));
+handle('codes', (b) => vision.ask('codes', small(b)));
+// Open windows, so that a report in SAP GUI can be read from the screen without printing it. Only after the user asks.
+handle('screens', async () => (await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 400, height: 250 } })).filter((s) => s.id !== win.getMediaSourceId() && s.name !== 'CocaCola SD' && !s.thumbnail.isEmpty()).map((s) => ({ id: s.id, name: s.name, image: s.thumbnail.toDataURL() })));
+handle('grab', async (id) => {
+  const d = screen.getAllDisplays(), size = { width: Math.max(...d.map((x) => Math.round(x.size.width * x.scaleFactor))), height: Math.max(...d.map((x) => Math.round(x.size.height * x.scaleFactor))) }, whole = String(id).startsWith('screen:');
+  if (whole) { win.hide(); await new Promise((r) => setTimeout(r, 350)); }
+  try { const s = (await desktopCapturer.getSources({ types: [whole ? 'screen' : 'window'], thumbnailSize: size })).find((x) => x.id === id); if (!s || s.thumbnail.isEmpty()) throw new Error('gone'); return new Uint8Array(s.thumbnail.toPNG()); } finally { if (whole) win.show(); }
+});
+handle('status', (json) => native.status(String(json)));
+handle('native', (x) => (x ? native.set(x) : native.view()));
+// "ccsd://link/…" or a .ccsdlink file opens the join form with the code filled in. Joining still needs the person and a password.
+let invite = '';
+function invited(argv) {
+  const a = argv.slice(1).find((x) => /^ccsd:\/\//i.test(x) || /\.ccsdlink$/i.test(x)); if (!a) return;
+  try { invite = /^ccsd:/i.test(a) ? a.slice(0, 4000) : fs.statSync(a).size < 20000 ? fs.readFileSync(a, 'utf8') : ''; } catch { invite = ''; }
+  if (invite) win?.webContents.send('invite');
+}
+handle('invite', () => { const t = invite; invite = ''; return t; });
+handle('helloReady', () => hello.ready());
+handle('hello', (t) => hello.verify(t));
 ipcMain.on('deviceName', (e) => { e.returnValue = os.hostname(); });
 
-app.on('second-instance', () => showWindow());
+app.setAppUserModelId('com.ccsd.stock.desktop'); // notifications carry the app's name and icon
+app.on('second-instance', (_e, argv) => { showWindow(); invited(argv); const v = goal(argv); if (v) go(v); });
+if (app.isPackaged) app.setAsDefaultProtocolClient('ccsd', process.env.PORTABLE_EXECUTABLE_FILE || process.execPath);
 app.on('window-all-closed', () => app.quit());
 app.whenReady().then(async () => {
   hub = new Hub(path.join(app.getPath('userData'), 'link'), { port: +process.env.CCSD_LINK_PORT || PORT, onChange: () => win?.webContents.send('link') });
-  if (hub.enabled) await hub.start().catch((e) => console.error('link:', e.message)); // the app itself must open in any case
+  const serve = () => (hub.enabled && !hub.server ? hub.start().catch((e) => console.error('link:', e.message)) : null); // the app itself must open in any case
+  await serve(); setInterval(serve, 30000); // a port that was busy when Windows started is free a little later
   Menu.setApplicationMenu(null);
-  // The camera is used only to scan a connection QR code. Everything else is refused.
-  const ok = (wc, p, d) => wc === win?.webContents && ((p === 'media' && !(d?.mediaTypes || []).includes('audio') && d?.mediaType !== 'audio') || p === 'clipboard-sanitized-write');
-  session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) => cb(ok(wc, p, d)));
-  session.defaultSession.setPermissionCheckHandler((wc, p, _o, d) => ok(wc, p, d));
-  createWindow();
+  // The camera reads codes and paper, the microphone takes figures; both stay on this computer. Everything else is refused.
+  const ok = (wc, p) => wc === win?.webContents && (p === 'media' || p === 'clipboard-sanitized-write');
+  session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb(ok(wc, p)));
+  session.defaultSession.setPermissionCheckHandler((wc, p) => ok(wc, p));
+  native = new Native(path.join(app.getPath('userData'), 'native.json'), { window: () => win, show: showWindow, go, quit, dark: () => isDark, linked: () => !!(hub.enabled && hub.meta.background), changed: () => win?.webContents.send('native') });
+  invited(process.argv); createWindow();
+  try { native.start(); } catch (e) { console.error('native:', e.message); }
 });
+app.on('will-quit', () => { speech.stop(); vision.stop(); });

@@ -30,6 +30,7 @@ export class Firebase {
   }
   /** Returns when something changed on the PC, or after 25 s. */
   wait(seen: number) { return this.ask<number>('wait', { seen }); }
+  leave() { return Promise.race([this.ask('leave'), new Promise(r => setTimeout(r, 4000))]).catch(() => {}); }
   async enrol(u: string, users: { username: string; salt?: string; hash?: string }[]) { const j = await this.ask('enrol', { u, users }); await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u); }
   private ab() { return this.cfg!.authBase || 'https://identitytoolkit.googleapis.com/v1'; }
   private tb() { return this.cfg!.tokenBase || 'https://securetoken.googleapis.com/v1'; }
@@ -44,7 +45,7 @@ export class Firebase {
   }
   async auth(kind: 'signUp' | 'signInWithPassword', u: string, p: string, keep = true) {
     viaLink = !!this.cfg!.link;
-    if (this.cfg!.link) { const j = await this.ask(kind, { u, p, keep }); if (keep) await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u); return; }
+    if (this.cfg!.link) { const j = await this.ask(kind, { u, p, keep, join: !!this.cfg!.link.fresh }); if (kind === 'signInWithPassword' && this.cfg!.link.fresh) { delete this.cfg!.link.fresh; await DB.setMeta('cloud', this.cfg); } if (keep) await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u); return; }
     const j = await this.post(`${this.ab()}/accounts:${kind}?key=${this.cfg!.apiKey}`, { email: u + '@ccsd-stock.app', password: p, returnSecureToken: true });
     if (keep) await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u);
   }
@@ -104,20 +105,26 @@ export function parseCloudInput(txt: string): CloudCfg | null {
   if (txt.startsWith('CCSD1:')) {
     try { const o = JSON.parse(unb64utf8(txt.slice(6).trim())); return o.k && o.p ? { apiKey: o.k, projectId: o.p } : null; } catch { return null; }
   }
-  if (txt.startsWith('CCSD2:')) {
-    try { const o = JSON.parse(unb64utf8(txt.slice(6).trim())); return o.i && o.k && Array.isArray(o.h) && o.p ? { apiKey: 'link', projectId: String(o.n || 'PC'), link: { id: o.i, key: o.k, hosts: o.h.map(String), port: +o.p } } : null; } catch { return null; }
+  // the code itself, or a link, message or file that contains it
+  const in2 = /CCSD2:\s*([A-Za-z0-9+/=_-]{40,})/.exec(txt.replace(/%3A/gi, ':').replace(/%2B/gi, '+').replace(/%2F/gi, '/').replace(/%3D/gi, '='));
+  if (in2) {
+    try { const o = JSON.parse(unb64utf8(in2[1])); return o.i && o.k && Array.isArray(o.h) && o.p ? { apiKey: 'link', projectId: String(o.n || 'PC'), link: { id: o.i, key: o.k, hosts: o.h.map(String), port: +o.p, fresh: true, ...(o.u && { user: String(o.u) }) } } : null; } catch { return null; }
   }
   const k = txt.match(/apiKey["'\s]*:\s*["']([^"']+)["']/), p = txt.match(/projectId["'\s]*:\s*["']([^"']+)["']/);
   return k && p ? { apiKey: k[1], projectId: p[1] } : null;
 }
 export const cloudCode = (c: CloudCfg) => 'CCSD1:' + b64utf8(JSON.stringify({ k: c.apiKey, p: c.projectId }));
 
-export const linkCode = (l: LinkCfg, name: string) => 'CCSD2:' + b64utf8(JSON.stringify({ i: l.id, k: l.key, h: l.hosts, p: l.port, n: name }));
+export const linkCode = (l: LinkCfg, name: string, user?: string) => 'CCSD2:' + b64utf8(JSON.stringify({ i: l.id, k: l.key, h: l.hosts, p: l.port, n: name, u: user }));
+/** The same code as a link that opens the Windows app. */
+export const linkUrl = (code: string) => 'ccsd://link/' + code;
+export const isUnlinked = (e: unknown) => (e as Coded)?.code === 'UNLINKED';
 
 export function authErr(e: unknown): string {
   const c = String((e as Coded)?.code || (e as Error)?.message || '');
   if (isNet(e) && viaLink) return L('تعذر الوصول إلى الجهاز الرئيسي. تأكد أن التطبيق مفتوح عليه وأن الجهازين على الشبكة نفسها. عملك محفوظ هنا ويُرسل عند عودة الاتصال', 'The main device cannot be reached. Check that the app is open on it and both devices are on the same network. Your work is saved here and will be sent when it is back');
   if (isNet(e) && !netOn()) return L('العمل بالإنترنت متوقف من الإعدادات', 'Internet use is turned off in Settings');
+  if (/UNLINKED/.test(c)) return L('ألغى الجهاز الرئيسي الربط. بياناتك محفوظة هنا. للربط من جديد امسح رمزه', 'The main device ended the link. Your data is kept here. Scan its code to link again');
   if (/LINK_KEY/.test(c)) return L('أُلغي رمز هذا الجهاز من الجهاز الرئيسي. افصله ثم امسح الرمز الجديد', 'This device’s code was cancelled on the main device. Disconnect, then scan the new code');
   if (/LINK_SIGNUP/.test(c)) return L('هذا المستخدم غير موجود على الجهاز الرئيسي. أضفه هناك أولاً من الإعدادات ← المستخدمون', 'This user does not exist on the main device. Add it there first in Settings → Users');
   if (/USER_DISABLED/.test(c)) return L('هذا الحساب موقوف', 'This account is disabled');

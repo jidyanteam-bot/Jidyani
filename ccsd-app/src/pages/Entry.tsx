@@ -6,9 +6,9 @@ import { L } from '../core/i18n';
 import { slips } from '../core/rca';
 import { N, addDays, blank, fmtq, latinDigits, longDate, parseImported, parseNum, pct, sgn, tstr } from '../core/util';
 import type { Change, Num, Row } from '../core/types';
-import { Btn, Card, Empty, ModalHead, Seg, Tag, catColor, catName, closeModal, confirm, cx, openModal, type Tone } from '../ui/kit';
+import { Btn, Card, Empty, ModalHead, Seg, Tag, catColor, catName, closeModal, confirm, cx, modalOpen, openModal, type Tone } from '../ui/kit';
 import { importTemplate, savedToast, templateBytes } from '../core/reports';
-import { canHear, canRead, saveFile } from '../core/platform';
+import { canHear, canRead, haptic, saveFile } from '../core/platform';
 import { NewCode, ScanCode, SheetReader, Voice } from './Input';
 import { REP } from './Home';
 import { G5Table } from './Returns';
@@ -114,7 +114,20 @@ export function Entry() {
     const n = edit(ch); toast(L(`لُصقت ${n} قيمة`, `Pasted ${n} values`) + (bad ? L(`، وتُجوهلت ${bad}`, `, skipped ${bad}`) : ''), n ? [[L('تراجع', 'Undo'), undo]] : undefined);
   });
   const open = (p: { code: string; name: string }) => { setQ(p.name); setTimeout(() => focusCell(0, 0), 60); };
-  const scan = () => openModal(<ScanCode onCode={cs => { closeModal(); const p = activeProducts().find(x => x.barcode && cs.includes(x.barcode)); if (p) open(p); else openModal(<NewCode code={cs[0]} onPick={open} />); }} />);
+  const scan = () => openModal(<ScanCode onCode={cs => found(cs)} />);
+  const found = (cs: string[]) => { closeModal(); const p = activeProducts().find(x => x.barcode && cs.includes(x.barcode)); if (p) open(p); else openModal(<NewCode code={cs[0]} onPick={open} />); }, onCode = useRef(found); onCode.current = found;
+  // A USB or Bluetooth scanner types its code like a very fast keyboard, wherever the cursor is. The cell gets its figure back.
+  useEffect(() => {
+    let buf = '', last = 0;
+    const key = (e: KeyboardEvent) => {
+      if (modalOpen() || e.ctrlKey || e.altKey || e.metaKey) { buf = ''; return; }
+      const gap = e.timeStamp - last; last = e.timeStamp; if (gap > 35) buf = '';
+      if (e.key.length === 1) { buf += e.key; return; }
+      if (e.key === 'Enter' && buf.length >= 8 && /^[\w-]+$/.test(buf)) { const code = buf, el = document.activeElement as HTMLElement | null; buf = ''; e.preventDefault(); e.stopPropagation(); if (el?.dataset.cell) { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); el.blur(); } haptic(); onCode.current([code]); }
+      else if (e.key !== 'Shift') buf = '';
+    };
+    addEventListener('keydown', key, true); return () => removeEventListener('keydown', key, true);
+  }, []);
   const done = (s: Sec) => s.id === 'g5' ? (calcG5(day).has ? 1 : 0) : prods.filter(p => s.cols.some(c => !blank(get(day.data[p.code], c)))).length;
   const { t, rows } = calcDay(day), tot = (c: Col) => prods.reduce((a, p) => a + N(get(day.data[p.code], c)), 0), vis = rows.filter(x => prods.includes(x.p));
   const Item = grid ? GridRow : SkuCard, item = (p: (typeof prods)[0], r: number) => <Item key={p.code} p={p} row={day.data[p.code]} r={r} sec={sec} date={S.date} usual={usual} cfg={S.cfg.updatedAt ?? 0} onPaste={paste.current} />;

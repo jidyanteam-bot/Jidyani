@@ -36,3 +36,13 @@ it('sizes never mix, codes and learned names win', () => {
   expect(fit('SAFIA 300ml', p('CC01'))).toBe(0); expect(fit('CAPO 1KG', p('CC21'))).toBe(0); expect(fit('CC 300ml', p('CC09'))).toBe(1);
   expect(fit('0001234 whatever', { ...p('CC09'), sap: '0001234' })).toBe(1); expect(fit('WTR SML PK 330', { ...p('CC01'), alias: ['wtr sml pk'] })).toBe(1);
 });
+
+it('a page photographed in perspective never moves a quantity to another SKU', () => {
+  let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, rows = ps.map((p, i) => [`${100200 + i}`, (/safia/i.test(p.cat) ? 'SAFIA ' : '') + p.name, String(1000 + i * 7), String(i)]);
+  for (let n = 0; n < 150; n++) {
+    const r = (rnd() - .5) * .2, gx = (rnd() - .5) * .00028, gy = (rnd() - .5) * .00028;
+    const at = (x: number, y: number) => { const X = x - 600, Y = y - 700, w = 1 + gx * X + gy * Y, a = X / w, b = Y / w; return [a * Math.cos(r) - b * Math.sin(r) + 700, a * Math.sin(r) + b * Math.cos(r) + 800]; };
+    const words: Word[] = rows.flatMap((q, y) => q.flatMap((c, k) => { let x = [20, 220, 800, 1050][k]; return c.split(' ').map(t => { const w = t.length * 13, [x1, y1] = at(x, y * 38), [x2, y2] = at(x + w, y * 38); x += w + 10; return { t, x: (x1 + x2) / 2 - w / 2, y: (y1 + y2) / 2 - 11 + (rnd() - .5) * 3, w, h: 22, a: Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI + (rnd() - .5) * 1.2 }; }); }));
+    for (const x of readSheet(words, ps)) if (x.code) expect(x.nums, `${n}: ${x.code}`).toEqual([1000 + ps.findIndex(p => p.code === x.code) * 7, ps.findIndex(p => p.code === x.code)]);
+  }
+});

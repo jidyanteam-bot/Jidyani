@@ -41,4 +41,16 @@ test('nothing readable on the wire, and a replayed message is refused', async ()
   const send = () => fetch(`http://127.0.0.1:${link.port}/ccsd`, { method: 'POST', body: raw }).then((r) => r.status); assert.equal(await send(), 200); assert.equal(await send(), 409);
 });
 test('finds the PC again when its address changed', { skip: !hubAddresses().length && 'no private network here' }, async () => { lastHost.clear(); assert.equal((await q({ op: 'get', c: 'days', id: 'd1' }, { ...link, hosts: ['127.0.0.9'], port: 1 })).v.a, 2); });
+test('many phones: each has its own place, and a link ends only when one side ends it', async () => {
+  const phone = (i) => { let t; const ask1 = async (m) => { const k = tok; tok = t; try { return await q({ d: 'SM-A54', i, ...m }); } finally { tok = k; } }; return { ask: ask1, join: async (join = true) => { t = (await ask1({ op: 'signInWithPassword', u: 'boss', p: 'pass1234', join })).idToken; } }; }, get = { op: 'get', c: 'days', id: 'd1' }, all = [];
+  for (let n = 0; n < 30; n++) { const p = phone(`phone-${n}`); await p.join(); all.push(p); }
+  for (const p of all) assert.equal((await p.ask(get)).v.a, 2);                                     // 30 phones of one model and one account
+  const ids = () => hub.info().devices.filter((d) => d.id.startsWith('phone-')).map((d) => d.id); assert.equal(ids().length, 30);
+  await all[0].join(); await all[0].ask({ op: 'changePw', p: 'pass1234' }); assert.equal(ids().length, 30); assert.equal((await all[1].ask(get)).v.a, 2); // signing in again or a new password cuts nobody off
+  const seen = await all[3].ask({ op: 'wait', seen: -1 }), waiting = assert.rejects(all[3].ask({ op: 'wait', seen }), code('UNLINKED')); await new Promise((r) => setTimeout(r, 100));
+  await hub.call({ op: 'unlink', i: 'phone-3' }, true); await waiting; await assert.rejects(all[3].ask(get), code('UNLINKED')); await assert.rejects(all[3].join(false), code('UNLINKED')); assert.equal((await all[4].ask(get)).v.a, 2);
+  await all[3].join(); assert.equal((await all[3].ask(get)).v.a, 2);                                // the code was scanned again
+  await all[5].ask({ op: 'leave' }); assert.ok(!ids().includes('phone-5')); assert.equal(ids().length, 29);
+  fs.writeFileSync(path.join(dir, 'link.json'), '{broken'); const again = new Hub(dir, { port: 47841 }); assert.equal(again.meta.id, link.id); assert.equal(again.info().devices.length, hub.info().devices.length); hub.saveMeta(); // a damaged file, a restart
+});
 test('a new key disconnects everyone; public addresses are refused', async () => { hub.rotate(); await assert.rejects(q({ op: 'get', c: 'days', id: 'd1' }), code('LINK_KEY')); assert.deepEqual(['8.8.8.8', '192.168.1.5', '172.32.0.1', '100.100.1.1', 'x'].map(isPrivate), [false, true, false, true, false]); });

@@ -5,9 +5,9 @@ import { L } from './i18n';
 import { N, addDays, addMonths, blank, isDate, same, today } from './util';
 import { DEF_CFG, activeProducts, calcDay, calcSku, dayHas, daySummary, rowHas, setContext, G5 } from './calc';
 import { mergeDay, setCell } from './merge';
-import { Firebase, authErr, isConflict, isNet, netOn, type CloudCfg, type SyncState } from './cloud';
+import { Firebase, authErr, isConflict, isNet, netOn, type CloudCfg, type SyncState, isUnlinked } from './cloud';
 import { hashPw, rndSalt } from './crypto';
-import { APP_VERSION, autoBackup, hasAutoBackup, hub } from './platform';
+import { APP_VERSION, autoBackup, hasAutoBackup, hub, desktop } from './platform';
 import { setLearning } from './rca';
 import type { Cfg, Change, Day, Hist, Learn, LogRow, Month, Num, Product, Q, Row, Trash, User } from './types';
 import seed from './seed.json';
@@ -59,13 +59,14 @@ function setProducts(ps: Product[]) { S.products = ps.sort((a, b) => a.order - b
 
 /* ---------- navigation ---------- */
 const trail: { view: View; sku: string | null }[] = [];
+const toTop = () => { window.scrollTo(0, 0); document.body.scrollTop = 0; };
 export function go(view: View, opts: Partial<Pick<typeof S, 'sku' | 'sec' | 'date'>> = {}) {
   if (view !== S.view || (opts.sku && opts.sku !== S.sku)) { trail.push({ view: S.view, sku: S.sku }); if (trail.length > 30) trail.shift(); }
-  Object.assign(S, opts, { view }); window.scrollTo(0, 0); emit();
+  Object.assign(S, opts, { view }); toTop(); emit();
 }
 export function goBack() {
   const t = trail.pop();
-  if (t) { Object.assign(S, t); window.scrollTo(0, 0); emit(); return true; }
+  if (t) { Object.assign(S, t); toTop(); emit(); return true; }
   if (S.view !== 'home') { S.view = 'home'; emit(); return true; }
   return false;
 }
@@ -83,7 +84,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined, writing: Promise<void>
 function put(day: Day) {
   S.days.set(day.date, { ...day, updatedAt: Date.now(), updatedBy: S.user?.username || '' });
   unsaved.add(day.date); S.dataV++; S.save = 'saving';
-  clearTimeout(saveTimer); saveTimer = setTimeout(() => void flush(), 350);
+  clearTimeout(saveTimer); saveTimer = setTimeout(() => void flush(), cloud.on() ? 220 : 350);
 }
 /** Live typing: updates state now, disk shortly after. History is recorded separately by commit(). */
 export function type(date: string, code: string, f: string, i: number | null | undefined, v: Num) {
@@ -224,7 +225,7 @@ async function queue(items: Dirty[]) {
   await DB.setMeta('dirty', dirty); syncSoon();
 }
 async function done(x: Dirty) { dirty = dirty.filter(y => !(keyOf(y) === keyOf(x) && y.n === x.n)); S.pending = dirty.length; await DB.setMeta('dirty', dirty); }
-function syncSoon(ms = cloud.cfg?.link ? 500 : 2500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => void sync(), ms); }
+function syncSoon(ms = cloud.cfg?.link ? 60 : 900) { clearTimeout(syncTimer); syncTimer = setTimeout(() => void sync(), ms); }
 
 const pubUser = (u: User) => ({ username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, created: u.created, updatedAt: u.updatedAt || Date.now() });
 async function takeDay(r: Day) {                       // no await between read and set: typing can never be lost here
@@ -251,6 +252,7 @@ export async function sync(full = false) {
   const start = Date.now(); let changed = false; touched.clear();
   try {
     await flush();
+    const sending = dirty.length > 0;
     for (const x of [...dirty]) {
       if (x.c === 'days') await pushDay(x);
       else if (x.c === 'del') await cloud.del(x.sub!, x.key!).catch(e => { if (isNet(e)) throw e; });
@@ -261,6 +263,7 @@ export async function sync(full = false) {
       else if (x.c === 'months') { const m = S.months.get(x.id); if (m) await cloud.put('months', x.id, m); }
       await done(x);
     }
+    if (sending && !cloud.cfg!.link) await cloud.put('pulse', 'main', { at: Date.now() });
     // the 10-minute overlap tolerates clocks that disagree; v1 devices still stamp uploads with their edit time
     const since = full ? 0 : S.lastSync - 6e5, cut = minDate();
     const [days, months, products, config, users] = await Promise.all([cloud.since<Day>('days', since), cloud.since<Month>('months', since), cloud.since<Product>('products', since), cloud.since<Cfg>('config', since), cloud.since<User>('users', since)]);
@@ -283,16 +286,28 @@ export async function sync(full = false) {
     }
     S.lastSync = start; await DB.setMeta('lastSync', start); S.syncErr = ''; S.sync = 'ok';
     if (S.user?.disabled) { busy = false; await logout(); toast(L('أوقف المدير هذا الحساب', 'This account was disabled by the admin'), undefined, 'err'); }
-  } catch (e) { S.syncErr = authErr(e); S.sync = isNet(e) ? 'offline' : 'err'; }
+  } catch (e) { if (isUnlinked(e)) void ended(); else { S.syncErr = authErr(e); S.sync = isNet(e) ? 'offline' : 'err'; } }
   finally { busy = false; emit(); if (again) { again = false; syncSoon(100); } }
+}
+let mark: string | null | undefined, pulsing = false;
+/** Server sync: after an upload one small document changes. The other devices look only at it, every few seconds, and fetch the rest when it moved. */
+async function pulse() {
+  if (pulsing) return; pulsing = true;
+  while (cloud.on() && !cloud.cfg!.link && S.user) {
+    await new Promise(r => setTimeout(r, 3000));
+    if (document.hidden || busy || !cloud.active() || !cloud.tok) continue;
+    try { const { rev } = await cloud.get('pulse', 'main'); if (mark !== undefined && rev !== mark) await sync(); mark = rev; } catch { await new Promise(r => setTimeout(r, 12000)); }
+  }
+  pulsing = false;
 }
 /** Direct link: keeps one question open on the PC, so a change made there appears here within a second. */
 async function watch() {
+  void pulse();
   if (watching || !cloud.cfg?.link || cloud.cfg.link.local) return;
   watching = true; let seen = -1;
   while (cloud.cfg?.link && S.user) {
-    if (document.hidden || !cloud.tok) { await new Promise(r => setTimeout(r, 1500)); continue; }
-    try { const s = await cloud.wait(seen); if (s !== seen) { seen = s; await sync(); } } catch { seen = -1; /* send and fetch as soon as the PC is back */ if (S.sync !== 'sync') { S.sync = 'offline'; emit(); } await new Promise(r => setTimeout(r, 4000)); }
+    if ((document.hidden && !desktop()) || !cloud.tok) { await new Promise(r => setTimeout(r, 1500)); continue; }
+    try { const s = await cloud.wait(seen); if (s !== seen) { seen = s; await sync(); } } catch (e) { if (isUnlinked(e)) { await ended(); break; } seen = -1; /* send and fetch as soon as the PC is back */ if (S.sync !== 'sync') { S.sync = 'offline'; emit(); } await new Promise(r => setTimeout(r, 4000)); }
   }
   watching = false;
 }
@@ -321,22 +336,49 @@ export async function startLink() {
   await DB.setMeta('dirty', dirty = []); cloud.tok = null; cloud.cfg = { apiKey: 'link', projectId: i.name, link: { ...i.link, local: true } };
   await cloud.enrol(S.user!.username, await DB.all<User>('users'));
   await setCloud({ apiKey: 'link', projectId: i.name, link: { id: i.link.id, key: '', hosts: [], port: 0, local: true } });
-  await markAllDirty(); await sync(true); void log(L('تشغيل الربط المباشر', 'Direct link started'));
+  await noticeDevices(true); await markAllDirty(); await sync(true); void log(L('تشغيل الربط المباشر', 'Direct link started'));
 }
+/** The other side ended the link: this device keeps all its data and works on alone. */
+async function ended() {
+  if (!cloud.on()) return; const e = authErr({ code: 'UNLINKED' });
+  await forget(); S.syncErr = ''; toast(e, undefined, 'err'); void log(L('ألغى الجهاز الرئيسي الربط', 'The main device ended the link'));
+}
+let linked: Map<string, string> | undefined;
+/** On the main device: says when a phone joins or leaves. */
+export async function noticeDevices(quiet = false) {
+  const i = await hub()?.linkHost('info').catch(() => null); if (!i) { linked = undefined; return; }
+  const now = new Map(i.devices.map(d => [d.id, d.name] as const)), was = linked; linked = now; if (quiet || !was || !S.user) return;
+  for (const [id, n] of now) if (!was.has(id)) { toast(L(`ارتبط ${n} بهذا الجهاز`, `${n} is now linked`)); void log(L('ارتبط جهاز', 'Device linked'), n); }
+  for (const [id, n] of was) if (!now.has(id)) { toast(L(`ألغى ${n} الربط`, `${n} ended the link`)); void log(L('ألغى جهاز الربط', 'Device ended the link'), n); }
+}
+export async function unlinkDevice(id: string, name: string) { linked?.delete(id); const r = await hub()!.linkLocal({ op: 'unlink', i: id }); if (r.err) throw new Error(authErr({ code: r.err })); void log(L('فصل جهاز', 'Device unlinked'), name); }
 export async function disconnectCloud() {
-  if (cloud.cfg?.link?.local) await hub()?.linkHost('stop');
+  if (cloud.cfg?.link?.local) await hub()?.linkHost('stop'); else if (cloud.cfg?.link && cloud.tok) await cloud.leave();
+  await forget();
+}
+async function forget() {
   await DB.delAll('meta', ['cloud', 'token', 'dirty']); cloud.cfg = null; cloud.tok = null; dirty = []; S.pending = 0; S.sync = 'off'; emit();
 }
 /** Admin: creates/joins the Firebase project and uploads everything. */
-export async function connectCloud(c: CloudCfg, pw: string) {
+export async function connectCloud(c: CloudCfg, pw: string, as?: string) {
+  const name = as?.trim().toLowerCase(), own = cloud.cfg?.link?.local ? cloud.cfg.link.id : '';
+  if (own && own === c.link?.id) throw new Error(L('هذا رمز هذا الجهاز نفسه. استخدم رمز الجهاز الآخر', 'This is the code of this same device. Use the code of the other one'));
+  const moved = async () => { if (own) await hub()?.linkHost('stop'); };  // it was a main device itself; now it follows another
+  // joining a PC with the account used there: this device continues as that account and keeps its figures
+  if (c.link && name && name !== S.user!.username) {
+    checkCreds(name, pw); const prev = cloud.cfg, tok = cloud.tok; cloud.cfg = c; let prof: User | null;
+    try { await cloud.auth('signInWithPassword', name, pw); prof = (await cloud.get<User>('users', name)).v; } catch (e) { cloud.cfg = prev; cloud.tok = tok; throw new Error(authErr(e)); }
+    await moved(); await setCloud(c); const salt = rndSalt(), me: User = { ...(await DB.get<User>('users', name)), ...(prof ?? { name, role: 'user' as const, created: Date.now() }), username: name, salt, hash: hashPw(pw, salt) } as User;
+    await DB.put('users', me); S.user = me; S.users = await DB.all('users'); remember(name, true); await markAllDirty(); await sync(true); void watch(); void log(L('ربط بجهاز رئيسي', 'Linked to a main device'), c.projectId); emit(); return;
+  }
   const u = (await DB.get<User>('users', S.user!.username))!;
   if (u.hash !== hashPw(pw, u.salt!)) throw new Error(L('كلمة المرور غير صحيحة', 'Wrong password'));
   if (!c.link && pw.length < 6) throw new Error(L('يتطلب Firebase ستة أحرف على الأقل. غيّر كلمة مرورك أولاً', 'Firebase needs at least 6 characters. Change your password first'));
-  const prev = cloud.cfg; cloud.cfg = c; let joined = false;
+  const prev = cloud.cfg, tok = cloud.tok; cloud.cfg = c; let joined = false;
   try {
     try { await cloud.auth('signUp', u.username, pw); } catch (e) { if (/EMAIL_EXISTS/.test(String((e as { code?: string }).code)) || c.link) { await cloud.auth('signInWithPassword', u.username, pw); joined = true; } else throw e; }
-  } catch (e) { cloud.cfg = prev; throw new Error(authErr(e)); }
-  await setCloud(c);
+  } catch (e) { cloud.cfg = prev; cloud.tok = tok; throw new Error(authErr(e)); }
+  await moved(); await setCloud(c);
   // joining an existing team: its admin decides this account's name and role
   const prof = joined ? (await cloud.get<User>('users', u.username)).v : null;
   if (prof) { Object.assign(u, prof); S.user = u; } else u.updatedAt = Date.now();
@@ -371,8 +413,9 @@ export async function login(username: string, p: string, keep: boolean) {
       user = { ...user, ...(prof ?? { name: u, role: 'user' as const }), username: u, salt, hash: hashPw(p, salt) };
       await DB.put('users', user);
     } catch (e) {
-      if (!isNet(e)) throw wrap(e);
-      if (!localOk()) throw new Error(L('لا يوجد اتصال، ولم يسجل هذا المستخدم دخوله على هذا الجهاز من قبل', 'Offline, and this user has not signed in on this device before'));
+      if (isUnlinked(e) && localOk()) await ended();
+      else if (!isNet(e)) throw wrap(e);
+      else if (!localOk()) throw new Error(L('لا يوجد اتصال، ولم يسجل هذا المستخدم دخوله على هذا الجهاز من قبل', 'Offline, and this user has not signed in on this device before'));
     }
   } else if (!localOk()) throw new Error(L('اسم المستخدم أو كلمة المرور غير صحيحة', 'Wrong username or password'));
   if (user!.disabled) throw new Error(L('هذا الحساب موقوف', 'This account is disabled'));
@@ -503,7 +546,7 @@ export async function init() {
   for (const m of months) S.months.set(m.month, m);
   cloud.cfg = (await DB.meta<CloudCfg>('cloud')) ?? null; cloud.tok = (await DB.meta<any>('token')) ?? null;
   S.lastSync = (await DB.meta<number>('lastSync')) || 0; dirty = (await DB.meta<Dirty[]>('dirty')) || []; S.pending = dirty.length; S.sync = !cloud.on() ? 'off' : cloud.active() ? 'idle' : 'paused';
-  hub()?.onLink(() => { if (cloud.cfg?.link?.local) syncSoon(300); });
+  hub()?.onLink(() => { if (cloud.cfg?.link?.local) { syncSoon(40); void noticeDevices(); } }); if (cloud.cfg?.link?.local) void noticeDevices(true);
   await rebuildMonths([...S.days.keys()].map(d => d.slice(0, 7))); await retention();
 
   setInterval(() => { if (S.user && (cloud.cfg?.link || navigator.onLine !== false)) void sync(); }, 60000);

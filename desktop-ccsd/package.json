@@ -1,7 +1,7 @@
 {
   "name": "cocacola-sd",
   "productName": "CocaCola SD",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "CocaCola SD — stock tracking & return variance",
   "author": "CocaCola SD",
   "main": "main.js",
@@ -26,9 +26,23 @@
       "main.js",
       "preload.js",
       "link.js",
+      "engines.js",
+      "native.js",
+      "hello.js",
+      "speech.js",
+      "vision.js",
+      "widget.html",
+      "widget.js",
+      "widget-preload.js",
       "icon.png",
       "icon.ico",
-      "app/**"
+      "app/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v*/{linux,darwin}/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
+      "!**/node_modules/pdfjs-dist/{build,web,image_decoders}/**",
+      "!**/node_modules/pdfjs-dist/legacy/{web,image_decoders}/**",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/zxing-wasm/dist/{full,writer,iife}/**"
     ],
     "win": {
       "icon": "icon.ico"
@@ -54,6 +68,38 @@
     "electronLanguages": [
       "en-US",
       "ar"
+    ],
+    "asarUnpack": [
+      "**/node_modules/{sherpa-onnx-*,onnxruntime-node,@napi-rs}/**"
+    ],
+    "extraResources": [
+      {
+        "from": "ai",
+        "to": "ai"
+      }
+    ],
+    "protocols": [
+      {
+        "name": "CocaCola SD link",
+        "schemes": [
+          "ccsd"
+        ]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "ccsdlink",
+        "name": "CocaCola SD link",
+        "description": "CocaCola SD link",
+        "icon": "icon.ico"
+      }
     ]
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "onnxruntime-node": "1.31.1",
+    "pdfjs-dist": "6.5.438",
+    "sherpa-onnx-node": "2.0.4",
+    "zxing-wasm": "3.1.9"
   }
 }

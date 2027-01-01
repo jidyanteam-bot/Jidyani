@@ -39,12 +39,13 @@ function writeSafe(file, text) { fs.writeFileSync(`${file}.tmp`, text); fs.renam
 
 class Hub {
   constructor(dir, { port = PORT, onChange = () => {} } = {}) {
-    Object.assign(this, { dir, wantPort: port, onChange, docs: new Map(), devices: new Map(), waiters: new Set(), seen: new Set(), bad: new Map(), seq: 0, server: null });
-    try { this.meta = JSON.parse(fs.readFileSync(this.metaFile(), 'utf8')); } catch { this.meta = null; }
+    Object.assign(this, { dir, wantPort: port, onChange, docs: new Map(), waiters: new Set(), seen: new Set(), bad: new Map(), seq: 0, server: null });
+    // a link ends only when a person ends it, so its keys are kept twice
+    this.meta = null; for (const f of [this.metaFile(), `${this.metaFile()}.bak`]) try { const m = JSON.parse(fs.readFileSync(f, 'utf8')); if (m.id && m.key) { this.meta = m; break; } } catch { /* the other copy, or not linked */ }
   }
   metaFile() { return path.join(this.dir, 'link.json'); }
   file(c, id) { return path.join(this.dir, c, `${sha(id).slice(0, 32)}.json`); }
-  saveMeta() { writeSafe(this.metaFile(), JSON.stringify(this.meta)); }
+  saveMeta() { const t = JSON.stringify(this.meta); writeSafe(this.metaFile(), t); writeSafe(`${this.metaFile()}.bak`, t); }
   get key() { return Buffer.from(this.meta.key, 'base64url'); }
   get enabled() { return !!this.meta; }
 
@@ -77,10 +78,11 @@ class Hub {
   }
   /** Stops and forgets the link. The data itself stays in the app's own database on every device. */
   async stop() {
-    await this.close();
+    if (this.server) { this.ending = true; for (const w of [...this.waiters]) w(); await new Promise((r) => setTimeout(r, 600)); } // devices that are listening are told
+    await this.close(); this.ending = false;
     for (const c of COLS) fs.rmSync(path.join(this.dir, c), { recursive: true, force: true });
-    fs.rmSync(this.metaFile(), { force: true });
-    this.meta = null; this.docs.clear(); this.devices.clear();
+    for (const f of [this.metaFile(), `${this.metaFile()}.bak`]) fs.rmSync(f, { force: true });
+    this.meta = null; this.docs.clear();
   }
   async close() {
     for (const w of this.waiters) w();
@@ -89,10 +91,15 @@ class Hub {
     if (s) await new Promise((r) => { s.close(r); s.closeAllConnections(); });
   }
   /** New key: every linked phone must scan the code again. */
-  rotate() { this.meta.key = crypto.randomBytes(32).toString('base64url'); this.meta.tokens = {}; this.devices.clear(); this.saveMeta(); }
+  rotate() { this.meta.key = crypto.randomBytes(32).toString('base64url'); this.meta.tokens = {}; this.saveMeta(); }
+  /** Cuts off one device. It is told so the next time it asks, and must scan the code again to come back. */
+  unlink(i) {
+    for (const [k, x] of Object.entries(this.meta.tokens)) if ((x.i || k) === i) delete this.meta.tokens[k];
+    (this.meta.gone ??= {})[i] = Date.now(); this.saveMeta(); this.changed();
+  }
   info() {
-    const m = this.meta;
-    return m && { link: { id: m.id, key: m.key, hosts: addresses().slice(0, 4), port: m.port }, name: os.hostname(), running: !!this.server, devices: [...this.devices.values()].sort((a, b) => b.at - a.at).slice(0, 20) };
+    const m = this.meta, devices = m && Object.entries(m.tokens).filter(([, x]) => x.d).map(([k, x]) => ({ id: x.i || k, name: x.d, user: x.u, at: x.at, pc: !!x.pc }));                 // in the order they joined: a list that moves invites a wrong click
+    return m && { link: { id: m.id, key: m.key, hosts: addresses().slice(0, 4), port: m.port }, name: os.hostname(), running: !!this.server, devices };
   }
 
   http(q, r) {
@@ -117,10 +124,11 @@ class Hub {
   bump() { this.seq = Math.max(this.seq + 1, Date.now()); return this.seq; }
   changed() { for (const w of [...this.waiters]) w(); this.onChange(); }
   role(u) { return this.docs.get(`users/${u}`)?.v; }
-  token(u) {
-    const t = crypto.randomBytes(32).toString('base64url'), list = Object.entries(this.meta.tokens).filter(([, x]) => x.u === u);
-    if (list.length >= 20) delete this.meta.tokens[list.sort((a, b) => a[1].at - b[1].at)[0][0]];
-    this.meta.tokens[sha(t)] = { u, at: Date.now() }; this.saveMeta();
+  /** One token per device. Signing in again replaces the device's own token and never pushes another device out. */
+  token(u, m, local) {
+    const t = crypto.randomBytes(32).toString('base64url'), i = local ? 'here' : String(m.i || '').slice(0, 40);
+    if (i) for (const [k, x] of Object.entries(this.meta.tokens)) if (x.i === i) delete this.meta.tokens[k];
+    this.meta.tokens[sha(t)] = { u, at: Date.now(), ...(i && { i }), ...(!local && { d: String(m.d || '?').slice(0, 60) }) }; if (i && this.meta.gone) delete this.meta.gone[i]; this.saveMeta(); setImmediate(this.onChange);
     return { idToken: t, refreshToken: '-', expiresIn: String(3650 * 86400) };
   }
   account(u, p) {
@@ -132,9 +140,11 @@ class Hub {
   async call(m, local, req) {
     const A = this.meta.accounts;
     if (!local && !(Math.abs(Date.now() - m.now) < DAY)) throw fail('CLOCK');
-    const who = local ? null : this.meta.tokens[sha(String(m.t || ''))]?.u, me = who && this.role(who), admin = local || me?.role === 'admin';
+    if (this.ending) throw fail('UNLINKED');
+    const th = sha(String(m.t || '')), tok = local ? null : this.meta.tokens[th], who = tok?.u, me = who && this.role(who), admin = local || me?.role === 'admin';
     if (me?.disabled) throw fail('USER_DISABLED');
-    if (!local && who) this.devices.set(`${m.d}|${who}`, { name: String(m.d || '').slice(0, 60), user: who, at: Date.now() });
+    if (tok) { const old = Date.now() - tok.at > 6e5 || !tok.d || (m.i && !tok.i); tok.at = Date.now(); tok.d = String(m.d || '?').slice(0, 60); if (m.pc) tok.pc = true; if (m.i) tok.i ??= String(m.i).slice(0, 40); if (old) this.saveMeta(); }
+    else if (!local && this.meta.gone?.[m.i] && !(m.join && m.op === 'signInWithPassword')) throw fail('UNLINKED'); // only scanning the code brings it back
 
     if (m.op === 'signInWithPassword') {
       const a = Object.hasOwn(A, m.u) ? A[m.u] : null, b = this.bad.get(m.u);
@@ -143,21 +153,24 @@ class Hub {
       if (!ok) { this.bad.set(m.u, { n: (b && Date.now() - b.at < 3e5 ? b.n : 0) + 1, at: Date.now() }); throw fail('INVALID_LOGIN_CREDENTIALS'); }
       this.bad.delete(m.u);
       if (this.role(m.u)?.disabled) throw fail('USER_DISABLED');
-      return this.token(m.u);
+      return this.token(m.u, m);
     }
     if (m.op === 'signUp') {
       if (Object.hasOwn(A, m.u)) throw fail('EMAIL_EXISTS');
       if (!admin) throw fail('LINK_SIGNUP');
-      this.account(m.u, m.p); return m.keep ? this.token(m.u) : {};
+      this.account(m.u, m.p); return m.keep ? this.token(m.u, m, local) : {};
     }
     if (local && m.op === 'enrol') {       // accounts that already exist on this PC keep their passwords
       for (const u of m.users) if (u.hash && u.salt) A[u.username] = { salt: u.salt, hash: u.hash };
-      this.saveMeta(); return this.token(m.u);
+      this.saveMeta(); return this.token(m.u, m, true);
     }
     if (!local && !who) throw fail('NO_TOKEN');
-    if (m.op === 'changePw') { const u = local ? m.u : who; this.account(u, m.p); for (const [k, x] of Object.entries(this.meta.tokens)) if (x.u === u) delete this.meta.tokens[k]; return this.token(u); }
+    if (m.op === 'changePw') { const u = local ? m.u : who; this.account(u, m.p); return this.token(u, m, local); } // the other devices stay linked
+    if (m.op === 'leave') { if (tok) { delete this.meta.tokens[th]; this.saveMeta(); this.changed(); } return null; }
+    if (local && m.op === 'unlink') { this.unlink(String(m.i)); return null; }
     if (m.op === 'wait') {
       if (m.seen === this.seq) await new Promise((r) => { const done = () => { clearTimeout(t); this.waiters.delete(done); r(); }, t = setTimeout(done, 25000); this.waiters.add(done); req?.socket.once('close', done); });
+      if (this.ending || (!local && !this.meta?.tokens[th])) throw fail('UNLINKED');
       return this.seq;
     }
     if (!COLS.includes(m.c)) throw fail('HTTP404');

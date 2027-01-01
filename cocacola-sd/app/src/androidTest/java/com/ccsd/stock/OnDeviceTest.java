@@ -106,9 +106,12 @@ public class OnDeviceTest {
         local(h, new JSONObject().put("op", "put").put("c", "users").put("id", "boss").put("v", new JSONObject().put("username", "boss").put("role", "admin")));
         Log.i("CCSD-TEST", "LINK " + ((JSONObject) h.info()).getJSONObject("link"));
         String done = "";
+        boolean unlinked = false;
         for (int i = 0; i < 90 && !done.contains("finished"); i++) {
             Thread.sleep(1000);
             done = h.answer(new JSONObject().put("op", "get").put("c", "days").put("id", "done").put("now", System.currentTimeMillis()), true);
+            String cut = h.answer(new JSONObject().put("op", "get").put("c", "days").put("id", "cut").put("now", System.currentTimeMillis()), true);
+            if (!unlinked && cut.contains("p2")) { unlinked = true; local(h, new JSONObject().put("op", "unlink").put("i", "p2")); }
             if (i == 3) local(h, new JSONObject().put("op", "put").put("c", "days").put("id", "fromPhone").put("v", new JSONObject().put("n", 7)));
         }
         h.stop();

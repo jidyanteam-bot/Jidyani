@@ -1,11 +1,11 @@
 import { Component, useEffect, useState } from 'react';
-import { Archive, BarChart3, BadgeCheck, Boxes, FileChartColumn, CloudOff, Link2, CloudUpload, Download, Ellipsis, House, Languages, Microscope, LoaderCircle, Lock, LogOut, Moon, PencilLine, Cloud, CloudAlert, Search, Settings as Cog, Sun, Undo2, WifiOff, Check, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Archive, BarChart3, BadgeCheck, Boxes, FileChartColumn, CloudOff, Link2, CloudUpload, Download, Ellipsis, House, Languages, Microscope, QrCode, LoaderCircle, Lock, LogOut, Moon, PencilLine, Cloud, CloudAlert, Search, Settings as Cog, Sun, Undo2, WifiOff, Check, TriangleAlert, type LucideIcon } from 'lucide-react';
 import logo from './logo.png';
-import { S, cloud, dismissToast, emit, flush, go, goBack, logout, redo, sync, toasts, undo, useApp, type View } from './core/store';
+import { S, cloud, dismissToast, emit, flush, go, goBack, isAdmin, logout, toast, redo, sync, toasts, undo, useApp, type View } from './core/store';
 import { L, getLang, setLang } from './core/i18n';
 import { Btn, DateBar, Modals, closeModal, cx, modalOpen, openModal, ModalHead } from './ui/kit';
 import { isDark, setTheme } from './ui/theme';
-import { host } from './core/platform';
+import { desktop, host } from './core/platform';
 import { noteError } from './core/health';
 import { reportStatus } from './core/status';
 import { Auth, LockScreen } from './pages/Auth';
@@ -18,8 +18,9 @@ import { Product, Products } from './pages/Products';
 import { Quality } from './pages/Quality';
 import { Reports } from './pages/Reports';
 import { ArchivePage } from './pages/Archive';
-import { Settings } from './pages/Settings';
+import { JoinLink, Settings } from './pages/Settings';
 import { ExportDialog } from './pages/Export';
+import { Pair } from './pages/Pair';
 import { Palette } from './pages/Palette';
 
 export const NAV = (): [View, string, LucideIcon][] => [
@@ -30,6 +31,8 @@ const DATED: View[] = ['home', 'entry', 'returns', 'causes', 'analytics', 'produ
 export const openExport = () => openModal(<ExportDialog />);
 export const toggleLang = () => { setLang(getLang() === 'en' ? 'ar' : 'en'); emit(); };
 
+/** Opened with a link or a link file: the join form, filled in. */
+async function openInvite() { if (S.phase !== 'app' || S.locked) return; const t = await desktop()?.invite?.(); if (!t) return; closeModal(); if (isAdmin()) openModal(<JoinLink code={t} />); else toast(L('يربط المدير هذا الجهاز', 'The admin links this device'), undefined, 'err'); }
 export function App() {
   useApp();
   useEffect(() => {
@@ -46,9 +49,12 @@ export function App() {
       else if (!typing && !t.dataset.cell && !modalOpen() && (k === 'KeyZ' || k === 'KeyY')) { e.preventDefault(); void (k === 'KeyY' || e.shiftKey ? redo() : undo()); }
       else if (/^Digit\d$/.test(k) && !modalOpen()) { e.preventDefault(); t.blur(); go(NAV()[(+k[5] + 9) % 10][0]); }
     };
+    desktop()?.onGo?.(v => { if (S.phase !== 'app' || S.locked) return; closeModal(); if (v === 'link') openModal(<Pair />); else if (v in PAGES) go(v as View); });
+    desktop()?.onInvite?.(() => void openInvite());
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
   }, []);
   useAutoLock();
+  useEffect(() => { if (S.phase === 'app' && !S.locked) void openInvite(); }, [S.phase, S.locked]);
   return <>
     {host === 'windows' && <div className="titlebar"><img src={logo} alt="" />CocaCola SD</div>}
     {S.phase === 'boot' ? <div className="splash"><img src={logo} alt="CocaCola SD" /></div>
@@ -92,6 +98,7 @@ function Shell() {
         {DATED.includes(S.view) && <DateBar />}
         <div className="grow" />
         <SaveState /><SyncState />
+        {desktop()?.linkHost && <Btn icon={QrCode} onClick={() => openModal(<Pair />)}>{L('ربط جهاز', 'Link a device')}</Btn>}
         <button className="find" onClick={() => openModal(<Palette />)}><Search /><span>{L('بحث وأوامر', 'Search & commands')}</span><kbd>Ctrl K</kbd></button>
         <Btn icon={Download} className="wide-only" aria-label={L('تصدير ومشاركة', 'Export & share')} title={L('تصدير ومشاركة (Ctrl+E)', 'Export & share (Ctrl+E)')} onClick={openExport} />
         <Btn icon={isDark() ? Sun : Moon} className="wide-only" aria-label={L('المظهر', 'Theme')} title={L('تبديل المظهر', 'Switch theme')} onClick={() => setTheme(isDark() ? 'light' : 'dark')} />

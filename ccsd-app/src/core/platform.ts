@@ -18,10 +18,20 @@ interface Desktop {
   linkHost(action: 'info' | 'start' | 'stop' | 'rotate'): Promise<LinkInfo | null>; linkLocal(msg: object): Promise<LinkReply>; linkAsk(cfg: LinkCfg, text: string): Promise<string>;
   onLink(fn: () => void): void; linkBackground(on?: boolean): Promise<boolean>; firewall(): Promise<boolean>; deviceName: string;
   onFlush(fn: () => Promise<void>): void; version: string;
+  hear(on: boolean): Promise<void>; sound(samples: Float32Array): void; onHeard(fn: (type: string, value: string) => void): void;
+  read(image: Uint8Array): Promise<PhotoWord[]>; readPdf(pdf: Uint8Array): Promise<PdfPage[]>; codes(image: Uint8Array): Promise<string[]>;
+  screens(): Promise<{ id: string; name: string; image: string }[]>; grab(id: string): Promise<Uint8Array>;
+  status(json: string): Promise<void>; native(set?: Partial<PcSettings>): Promise<PcSettings>; onNative(fn: () => void): void; onGo(fn: (view: string) => void): void;
+  /** a link or link file this app was opened with */ invite(): Promise<string>; onInvite(fn: () => void): void;
+  helloReady(): Promise<boolean>; hello(title: string): Promise<boolean>;
 }
-export interface LinkCfg { id: string; key: string; hosts: string[]; port: number; /** this PC is itself the meeting point */ local?: boolean }
+/** What the Windows app does around its window. */
+export interface PcSettings { reminder: string; background: boolean; widget: boolean }
+/** A page of a PDF: its words, and its picture when it was a scan. */
+export interface PdfPage { words: PhotoWord[]; image?: string; w?: number; h?: number }
+export interface LinkCfg { id: string; key: string; hosts: string[]; port: number; /** this PC is itself the meeting point */ local?: boolean; /** scanned just now, not signed in yet */ fresh?: boolean; /** the account on the other device, to save typing */ user?: string }
 export interface LinkReply { v?: unknown; err?: string }
-export interface LinkInfo { link: LinkCfg; name: string; running: boolean; devices: { name: string; user: string; at: number }[] }
+export interface LinkInfo { link: LinkCfg; name: string; running: boolean; devices: { id: string; pc?: boolean; name: string; user: string; at: number }[] }
 export interface BackupInfo { name: string; size: number; at: number }
 declare global { interface Window { AndroidBridge?: AndroidBridge; desktop?: Desktop; __bio?: (ok: boolean) => void; onAndroidBack?: () => boolean; flushSave?: () => Promise<void>; __link?: (id: number) => void; __hub?: () => void; __voice?: (type: string, value: string) => void } }
 
@@ -62,8 +72,11 @@ export const listBackups = async (): Promise<BackupInfo[]> => (A()?.listBackups 
 export const readBackup = async (n: string) => (A()?.readBackup ? A()!.readBackup!(n) : D()!.readBackup(n));
 export const openBackups = () => D()?.openBackups();
 
-export const canBiometric = () => { try { return !!A()?.canBiometric?.(); } catch { return false; } };
-export const biometric = (title: string, cancel: string) => new Promise<boolean>(res => { window.__bio = ok => res(ok); A()!.biometric!(title, cancel); });
+let hello = false;
+/** Windows Hello needs a moment to answer whether it is set up. */
+export const bioReady: Promise<boolean> = D()?.helloReady ? D()!.helloReady().then(v => (hello = v), () => false) : Promise.resolve(false);
+export const canBiometric = () => { try { return hello || !!A()?.canBiometric?.(); } catch { return false; } };
+export const biometric = (title: string, cancel: string) => new Promise<boolean>(res => { if (D()) { D()!.hello(title).then(res, () => res(false)); return; } window.__bio = ok => res(ok); A()!.biometric!(title, cancel); });
 
 /* ---------- direct link (sealed messages over the local network; the key work is done by the host) ---------- */
 export const canLink = () => !!(A()?.link || D()?.linkAsk);
@@ -88,18 +101,33 @@ const phoneHub: Hub = {
 /** This device as the meeting point for the others: the Windows app, or the phone itself. */
 export const hub = (): Hub | undefined => (D()?.linkHost ? D() : A()?.call ? phoneHub : undefined);
 
-/* ---------- abilities of the phone: everything runs on the device ---------- */
-export const canHear = () => !!A()?.voice;
-export const listen = (on: boolean, f?: (type: string, value: string) => void) => { window.__voice = f; A()?.voice?.(on); };
-export const canRead = () => !!A()?.call;
-export interface PhotoWord { t: string; x: number; y: number; w: number; h: number; a?: number }
-export const readPhoto = (jpegB64: string) => android<PhotoWord[]>('read', jpegB64);
-export const readCodes = (jpegB64: string) => android<string[]>('codes', jpegB64);
+/* ---------- speech, paper and barcodes: everything runs on the device ---------- */
+export const canHear = () => !!(A()?.voice || D()?.hear);
+export const listen = (on: boolean, f?: (type: string, value: string) => void) => { window.__voice = f; if (A()) A()!.voice?.(on); else void micTo(on); };
+let mic: (() => void) | undefined, micTurn = 0;
+/** Windows: the page takes the sound and the speech engine, a separate process of the app, turns it into text. */
+async function micTo(on: boolean) {
+  const d = D()!, turn = ++micTurn; mic?.(); mic = undefined; if (!on) { void d.hear(false); return; }
+  const say = (type: string, value = '') => { if (turn === micTurn) window.__voice?.(type, value); };
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } }), ctx = new AudioContext({ sampleRate: 16000 }), src = ctx.createMediaStreamSource(s), p = ctx.createScriptProcessor(2048, 1, 1), stop = () => { p.onaudioprocess = null; p.disconnect(); src.disconnect(); s.getTracks().forEach(t => t.stop()); void ctx.close(); };
+    if (turn !== micTurn) { stop(); return; }
+    mic = stop; await d.hear(true); await ctx.resume(); s.getTracks()[0].onended = () => say('error'); p.onaudioprocess = e => d.sound(new Float32Array(e.inputBuffer.getChannelData(0))); src.connect(p); p.connect(ctx.destination);
+  } catch (e) { say((e as Error).name === 'NotAllowedError' ? 'denied' : (e as Error).name === 'NotFoundError' ? 'none' : 'error'); }
+}
+D()?.onHeard?.((type, value) => window.__voice?.(type, value));
+export const canRead = () => !!(A()?.call || D()?.read);
+export interface PhotoWord { t: string; x: number; y: number; w: number; h: number; a?: number; c?: number }
+const raw = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+export const readPhoto = (jpegB64: string) => (D() ? D()!.read(raw(jpegB64)) : android<PhotoWord[]>('read', jpegB64));
+export const readCodes = (jpegB64: string) => (D() ? D()!.codes(raw(jpegB64)) : android<string[]>('codes', jpegB64));
 export const phone = () => (A()?.status ? A()! : undefined);
 
+/** Two phones of the same model are still two devices. */
+const deviceId = () => { let i = localStorage.getItem('ccsd_device'); if (!i) localStorage.setItem('ccsd_device', i = [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('')); return i; };
 export async function linkCall(cfg: LinkCfg, msg: object): Promise<LinkReply> {
   const a = A(), d = D();
   if (cfg.local) return hub()?.linkLocal(msg) ?? { err: 'OFFLINE' };
-  const text = JSON.stringify({ ...msg, d: a?.deviceName?.() ?? d?.deviceName ?? 'web' });
+  const text = JSON.stringify({ ...msg, i: deviceId(), pc: !!d, d: a?.deviceName?.() ?? d?.deviceName ?? 'web' });
   try { return JSON.parse(a?.link ? await androidLink(cfg, text) : d ? await d.linkAsk(cfg, text) : '{"err":"OFFLINE"}'); } catch { return { err: 'OFFLINE' }; }
 }

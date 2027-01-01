@@ -38,3 +38,14 @@ node test/phone.mjs # شاشات الصوت والكاميرا والباركو�
 - `src/core/iso.ts`: سجل الشهادات وفحصها، والجاهزية لمعايير 9001 و22000 و14001 و45001. فحص ذاتي وليس شهادة. راجع التواريخ في `EDITIONS` عند صدور إصدار جديد.
 - `src/core/sections.ts` و`dept.ts`: تعريف واحد لكل الأقسام ومؤشراتها، ومنه تقارير اليوم والشهر والسنة لكل قسم وللشركة.
 - السجلات المشتركة (إجراءات، إقفال، شهادات) في مجموعة `quality`، وتُزامن مثل الأيام.
+
+## Windows: the same abilities as the phone (3.3)
+
+- **Speech** (`desktop-ccsd/speech.js`): the Android model through sherpa-onnx, in a process of its own. The sound never leaves the PC.
+- **Reading** (`desktop-ccsd/vision.js`): photo, pasted screenshot, open window (SAP GUI), PDF with text or scanned. PP-OCRv5 through ONNX Runtime; every line is read twice and a doubtful figure is marked. Barcodes with ZXing, and USB scanners on the entry page.
+- **Around the window** (`native.js`, `hello.js`): tray, taskbar number, daily reminder, small always-visible window, jump list, start with Windows, Windows Hello.
+- The models are downloaded by `desktop-ccsd/fetch.sh`, pinned by SHA-256. `test/abilities.mjs` runs everything with the real engines.
+
+## Linking devices
+
+"Link a device" on the PC shows a QR code; it can also be copied as a link (`ccsd://link/…`), saved as a picture or as a `.ccsdlink` file, and uploaded, pasted, dropped or opened on another PC. One code serves any number of phones and PCs. A link lasts until one side ends it: restarts, a new address, a new password or signing in again do not end it. Each device has its own identity, so one can be unlinked alone. Changes are pushed at once over the local network; through Firebase the other devices look every 3 seconds.
