@@ -3,7 +3,7 @@ import { ClipboardPaste, Copy, Eraser, FileDown, FileUp, LayoutGrid, MoreVertica
 import { S, carryForward, clearSku, commit, dayOf, deleteDay, edit, emit, filledDays, redo, toast, type as typeCell, undo, useApp } from '../core/store';
 import { G5, activeProducts, calcDay, calcG5, calcSku, rowHas, type Calc } from '../core/calc';
 import { L } from '../core/i18n';
-import { N, blank, fmtq, latinDigits, longDate, parseNum, pct, sgn, tstr } from '../core/util';
+import { N, blank, fmtq, latinDigits, longDate, parseImported, parseNum, pct, sgn, tstr } from '../core/util';
 import type { Change, Num, Row } from '../core/types';
 import { Btn, Card, Empty, ModalHead, Seg, Tag, catColor, catName, closeModal, confirm, cx, openModal, type Tone } from '../ui/kit';
 import { importTemplate, savedToast, templateBytes } from '../core/reports';
@@ -19,7 +19,7 @@ const trips = (u: string) => Array.from({ length: 10 }, (_, i) => col(u, L(`رح
 export const SECS = (): Sec[] => {
   const close: Der[] = [[L('ختامي دفتري', 'Closing book'), c => c.O], [L('ختامي فعلي', 'Closing phys'), c => c.P]];
   return [
-    { id: 'open', t: L('الافتتاح', 'Opening'), cols: [col('bo', L('دفتري Sage', 'Book (Sage)')), col('po', L('جرد فعلي', 'Physical count'))], der: [[L('فرق الجرد', 'Count var'), c => (c.counted ? c.H : null), 'var'], ...close] },
+    { id: 'open', t: L('الافتتاح', 'Opening'), cols: [col('bo', L('دفتري SAP ERP', 'Book (SAP ERP)')), col('po', L('جرد فعلي', 'Physical count'))], der: [[L('فرق الجرد', 'Count var'), c => (c.counted ? c.H : null), 'var'], ...close] },
     { id: 'wave', t: L('موجة الغد', 'Next-day wave'), cols: [col('ndH', 'Horeca'), col('ndS', 'Safia'), col('ndC', 'CSD')], der: [[L('إجمالي الموجة', 'Wave total'), c => c.D], close[1]] },
     { id: 'gi', t: L('صرف القنوات', 'Channel issue'), cols: [col('iH', 'Horeca'), col('iS', 'Safia'), col('iC', 'CSD')], der: [[L('القنوات', 'Channels'), c => c.R2], [L('إجمالي الصرف', 'Total issue'), c => c.E], close[1]] },
     { id: 'lkd', t: 'LKD', cols: trips('lkd'), der: [['LKD', c => c.lkdT], close[1]] }, { id: 'kd', t: 'KD', cols: trips('kd'), der: [['KD', c => c.kdT], close[1]] }, { id: 'dpt', t: 'DEPOT', cols: trips('dpt'), der: [['DEPOT', c => c.dpT], close[1]] },
@@ -100,7 +100,7 @@ export function Entry() {
     const { prods, sec } = ctx.current, cur = dayOf(), ch: Change[] = []; let bad = 0;
     text.replace(/\r/g, '').replace(/\n$/, '').split('\n').forEach((ln, dr) => ln.split('\t').forEach((s, dk) => {
       const p = prods[r + dr], c = sec.cols[k + dk]; if (!p || !c) { if (s.trim()) bad++; return; }
-      const n = parseNum(s.trim() === '-' ? '0' : s); if (n === undefined) { bad++; return; }
+      const n = parseImported(s.trim() === '-' ? '0' : s); if (n === undefined) { bad++; return; }
       ch.push({ date: S.date, code: p.code, f: c.f, i: c.i, old: get(cur.data[p.code], c), val: n });
     }));
     const n = edit(ch); toast(L(`لُصقت ${n} قيمة`, `Pasted ${n} values`) + (bad ? L(`، وتُجوهلت ${bad}`, `, skipped ${bad}`) : ''), n ? [[L('تراجع', 'Undo'), undo]] : undefined);
@@ -139,7 +139,7 @@ function DayMenu() {
 
 function G5Form() {
   const row = dayOf().data[G5], z = calcG5(dayOf()); let r = 0;
-  const line = (l: string, k: string) => { const y = r++; return <div className="g5" key={k}><b>{l}</b><div className="cells n3">{[['p', L('فعلي', 'Physical')], ['g', L('إيصال / GP', 'Receipt / GP')], ['s', 'Sage']].map(([s, t], i) => <label key={s}><span>{t}</span><Cell cards date={S.date} code={G5} col={col(k + s, t)} value={get(row, col(k + s, t))} r={y} k={i} label={`${l} ${t}`} /></label>)}</div></div>; };
+  const line = (l: string, k: string) => { const y = r++; return <div className="g5" key={k}><b>{l}</b><div className="cells n3">{[['p', L('فعلي', 'Physical')], ['g', L('إيصال / GP', 'Receipt / GP')], ['s', 'SAP ERP']].map(([s, t], i) => <label key={s}><span>{t}</span><Cell cards date={S.date} code={G5} col={col(k + s, t)} value={get(row, col(k + s, t))} r={y} k={i} label={`${l} ${t}`} /></label>)}</div></div>; };
   const st = L('جرد المخزون', 'Stock count'), pr = L('الإنتاج', 'Production');
   return <div className="grid"><Card className="c6" title={L('5 جالون ممتلئ', '5 Gallon, full')}>{line(st, 'fc')}{line(pr, 'fp')}<p className="mut">{L('يُؤخذ صف المرتجع تلقائياً من صنف 5 Gallon في قسم المرتجعات', 'The return row comes from the 5 Gallon SKU in Returns')}</p><G5Table rows={z.full} /></Card>
     <Card className="c6" title={L('5 جالون فارغ', '5 Gallon, empty')}>{line(st, 'ec')}{line(L('المرتجع', 'Return'), 'er')}{line(pr, 'ep')}<G5Table rows={z.empty} /></Card></div>;

@@ -4,7 +4,7 @@ import * as old from './legacy.mjs';
 import { calcDay, calcG5, calcSku, daySummary, DEF_CFG, setContext, G5 } from '../src/core/calc';
 import { hashPw, sha256 } from '../src/core/crypto';
 import { mergeDay, setCell } from '../src/core/merge';
-import { parseNum } from '../src/core/util';
+import { parseImported, parseNum } from '../src/core/util';
 import seed from '../src/core/seed.json';
 import type { Day, Product } from '../src/core/types';
 
@@ -67,5 +67,6 @@ describe('merge', () => {
 
 it('parses typed numbers', () => {
   const t: [string, unknown][] = [['', null], ['12', 12], ['1,250', 1250], ['٣٠', 30], ['١٢٫٥', 12.5], ['120+35*2', 190], ['=(40+8)*12', 576], ['-5', -5], ['5-', undefined], ['abc', undefined], ['1/0', undefined], ['0.1+0.2', 0.3], ['(3', undefined]];
+  expect(['1,234.000-', '1,234.000', '12-3', '12x-', '5-'].map(parseImported)).toEqual([-1234, 1234, 9, undefined, -5]);
   for (const [a, b] of t) expect(parseNum(a), a).toBe(b);
 });

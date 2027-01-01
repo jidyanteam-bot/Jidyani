@@ -60,6 +60,9 @@ export function parseNum(raw: string): number | null | undefined {
   return i === s.length && isFinite(v) ? Math.round(v * 1e6) / 1e6 : undefined;
 }
 
+/** For pasted and imported values: SAP writes the minus sign last (1,234.000-). A typed "5-" stays an unfinished sum. */
+export const parseImported = (raw: string) => parseNum(raw.replace(/^\s*([\d.,٠-٩٫٬]+)-\s*$/, '-$1'));
+
 export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 export const b64utf8 = (s: string) => bytesToB64(new TextEncoder().encode(s));
 export function bytesToB64(b: Uint8Array) {

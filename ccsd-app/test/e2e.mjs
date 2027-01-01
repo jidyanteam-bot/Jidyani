@@ -28,8 +28,8 @@ try {
     await cell(2, 1).click(); await page.keyboard.type('12x'); await page.keyboard.press('Enter'); assert.equal(await cell(2, 1).inputValue(), '');
   });
   await step('paste a block from Excel, undo in one step', async () => {
-    await cell(3, 0).click(); await cell(3, 0).evaluate(el => { const d = new DataTransfer(); d.setData('text', '10\t11\r\n1,200\t21\r\n'); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); });
-    await page.waitForFunction(() => document.querySelector('[data-cell="4:0"]').value === '1200'); assert.equal(await cell(3, 1).inputValue(), '11'); await btn('تراجع').first().click(); await page.waitForFunction(() => document.querySelector('[data-cell="4:0"]').value === '');
+    await cell(3, 0).click(); await cell(3, 0).evaluate(el => { const d = new DataTransfer(); d.setData('text', '10\t11\r\n1,200\t21-\r\n'); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); });
+    await page.waitForFunction(() => document.querySelector('[data-cell="4:0"]').value === '1200'); assert.equal(await cell(3, 1).inputValue(), '11'); assert.equal(await cell(4, 1).inputValue(), '-21'); assert.match(await page.locator('.sheet thead').innerText(), /SAP ERP/); await btn('تراجع').first().click(); await page.waitForFunction(() => document.querySelector('[data-cell="4:0"]').value === '');
   });
   await step('edits survive an immediate reload', async () => { await cell(5, 0).click(); await page.keyboard.type('9'); await page.evaluate(() => window.flushSave()); await page.reload(); await page.waitForSelector('.hero'); await page.keyboard.press('Control+2'); assert.equal(await cell(5, 0).inputValue(), '9'); assert.equal(await cell(0, 1).inputValue(), '320'); });
   await step('restore a 75-day backup', async () => {

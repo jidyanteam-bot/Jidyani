@@ -3,7 +3,7 @@ import { activeProducts, calcDay, calcG5, calcSku, dayHas, isTrip } from './calc
 import { analyse } from './analytics';
 import { S, edit, flush, log, toast, undo } from './store';
 import { L, rtl } from './i18n';
-import { addDays, blank, fmtq, longDate, monthName, parseNum, pct, sgn, today } from './util';
+import { addDays, blank, fmtq, longDate, monthName, parseImported, pct, sgn, today } from './util';
 import { printPdf, saveFile } from './platform';
 import type { Change, Num } from './types';
 
@@ -34,7 +34,7 @@ export function dayReport(date: string): Table[] {
 }
 export function returnsReport(date: string): Table[] {
   const day = S.days.get(date), { t } = calcDay(day), z = calcG5(day), sub = `${L('تاريخ المرتجع', 'Return date')}: ${longDate(date)} · ${L('تاريخ التقرير', 'Report date')}: ${longDate(addDays(date, 1))}`;
-  const g5 = (name: string, rows: typeof z.full): Table => ({ name, title: name, sub, cols: [c('', 'text', 20), c(L('فعلي', 'Physical')), c(L('إيصال / GatePass', 'Receipt / GatePass'), 'num', 18), c('Sage'), c(L('الفرق', 'Var'), 'var')], rows: rows.map(x => [x.l, x.p, x.gp, x.s, x.v]) });
+  const g5 = (name: string, rows: typeof z.full): Table => ({ name, title: name, sub, cols: [c('', 'text', 20), c(L('فعلي', 'Physical')), c(L('إيصال / GatePass', 'Receipt / GatePass'), 'num', 18), c('SAP ERP'), c(L('الفرق', 'Var'), 'var')], rows: rows.map(x => [x.l, x.p, x.gp, x.s, x.v]) });
   return [
     { name: L('المرتجعات', 'Returns'), title: L('تقرير فروقات المرتجع', 'Return variance report'), sub,
       cols: [c(L('الصنف', 'SKU'), 'text', 24), c(L('جيد', 'Good')), c(L('تالف', 'Damage')), c('GatePass'), c(L('فعلي', 'Physical')), c(L('فرق الفعلي', 'Phys var'), 'var'), c('FS'), c(L('فرق FS', 'FS var'), 'var'), c(L('صباحي', 'Morning')), c(L('ص − GP', 'M − GP'), 'var'), c(L('ليلي', 'Night')), c(L('ل − GP', 'N − GP'), 'var'), c(L('ص − ل', 'M − N'), 'var')],
@@ -156,7 +156,7 @@ export function dayText(date: string) {
 
 /* ---------- Excel entry template ---------- */
 export const ENTRY_FIELDS = (): [string, string][] => [
-  ['bo', L('دفتري افتتاحي', 'Book opening')], ['po', L('فعلي افتتاحي', 'Physical opening')], ['ndH', 'Wave Horeca'], ['ndS', 'Wave Safia'], ['ndC', 'Wave CSD'], ['iH', 'GI Horeca'], ['iS', 'GI Safia'], ['iC', 'GI CSD'],
+  ['bo', L('دفتري افتتاحي SAP ERP', 'Book opening (SAP ERP)')], ['po', L('فعلي افتتاحي', 'Physical opening')], ['ndH', 'Wave Horeca'], ['ndS', 'Wave Safia'], ['ndC', 'Wave CSD'], ['iH', 'GI Horeca'], ['iS', 'GI Safia'], ['iC', 'GI CSD'],
   ...(['lkd', 'kd', 'dpt'] as const).flatMap(u => Array.from({ length: 10 }, (_, i) => [`${u}.${i}`, `${{ lkd: 'LKD', kd: 'KD', dpt: 'DEPOT' }[u]} ${i + 1}`] as [string, string])),
   ['ilo', 'LoadOut'], ['grn', 'GRN'], ['dep', L('صرف الأقسام', 'Dept issue')], ['rg', L('مرتجع جيد', 'Return good')], ['rd', L('مرتجع تالف', 'Return damage')], ['rp', L('مرتجع فعلي', 'Return physical')], ['rf', 'FS'], ['rm', L('صباحي', 'Morning')], ['rn', L('ليلي', 'Night')], ['nb', L('دفتري الغد', 'Next book')], ['np', L('فعلي الغد', 'Next physical')]];
 const MARK = '#ccsd-entry';
@@ -181,7 +181,7 @@ export async function readTemplate(buf: ArrayBuffer, lib?: any): Promise<{ date:
     if (!activeProducts().some(p => p.code === code)) { if (code) skipped++; return; }
     ids.forEach((id, i) => {
       if (!known.has(id)) return; let v = r.getCell(i).value; if (v && typeof v === 'object' && 'result' in v) v = v.result; if (blank(v)) return;
-      const n = typeof v === 'number' ? v : parseNum(String(v)); if (n == null) { skipped++; return; }
+      const n = typeof v === 'number' ? v : parseImported(String(v)); if (n == null) { skipped++; return; }
       const [f, k] = id.split('.'), o = cur[code]?.[f]; const old = (isTrip(f) ? (Array.isArray(o) ? o[+k] : null) : o) as Num ?? null;
       if (old !== n) changes.push({ date, code, f, i: k == null ? null : +k, old, val: n });
     });

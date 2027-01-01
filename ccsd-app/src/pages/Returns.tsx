@@ -7,7 +7,7 @@ import { Bars, Btn, Card, Empty, cx } from '../ui/kit';
 import { openSku } from './Home';
 
 export const Var = ({ v }: { v: number | null }) => <td className={cx('num var', v == null ? 't-mut' : v === 0 ? 't-ok' : v < 0 ? 't-bad' : 't-warn')}>{v == null ? '—' : v === 0 ? '✓' : sgn(v)}</td>;
-export const G5Table = ({ rows }: { rows: G5Row[] }) => <div className="scroll"><table className="tb"><thead><tr><th /><th>{L('فعلي', 'Physical')}</th><th>{L('إيصال / GP', 'Receipt / GP')}</th><th>Sage</th><th>{L('الفرق', 'Var')}</th></tr></thead><tbody>{rows.map(r => <tr key={r.l}><td>{r.l}</td><td className="num">{fmtq(r.p)}</td><td className="num">{fmtq(r.gp)}</td><td className="num">{fmtq(r.s)}</td><Var v={r.v} /></tr>)}</tbody></table></div>;
+export const G5Table = ({ rows }: { rows: G5Row[] }) => <div className="scroll"><table className="tb"><thead><tr><th /><th>{L('فعلي', 'Physical')}</th><th>{L('إيصال / GP', 'Receipt / GP')}</th><th>SAP ERP</th><th>{L('الفرق', 'Var')}</th></tr></thead><tbody>{rows.map(r => <tr key={r.l}><td>{r.l}</td><td className="num">{fmtq(r.p)}</td><td className="num">{fmtq(r.gp)}</td><td className="num">{fmtq(r.s)}</td><Var v={r.v} /></tr>)}</tbody></table></div>;
 
 export function Returns() {
   useApp();
