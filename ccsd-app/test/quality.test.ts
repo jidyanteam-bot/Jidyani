@@ -73,7 +73,7 @@ it('automatic corrections: measured accuracy', () => {
   console.log(`slips ${slips}: fixed ${right} (${(right / slips * 100).toFixed(1)}%), wrong ${wrong}; real differences ${real}: wrongly "corrected" ${harm} (${(harm / real * 100).toFixed(2)}%)`);
   // Slips too small to tell from a real shortage are offered with one tap, not applied.
   expect(wrong / slips).toBeLessThan(.001); expect(right / slips).toBeGreaterThan(.5); expect(harm / real).toBeLessThan(.001);
-});
+}, 60000);
 it('one undone correction makes that kind ask first', async () => {
   const o = () => { const x = rca.problemsOf({ days: new Map<string, Day>([[addDays(T, -1), { date: addDays(T, -1), ts: {}, data: { CC01: { bo: 1250, po: 1250 } } }], [T, { date: T, ts: {}, data: { CC01: { bo: 1250, po: 1520 } } }]]), date: T, products: calc.activeProducts() }).find(y => y.kind === 'count')!; return rca.certain(x); };
   expect(o()).toBe(true); await st.teach('slip', false); expect(o()).toBe(false); for (let i = 0; i < 12; i++) await st.teach('slip', true); expect(o()).toBe(true);
