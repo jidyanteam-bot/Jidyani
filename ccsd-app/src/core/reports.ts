@@ -98,7 +98,7 @@ export async function toXlsx(ts: Table[], lib?: any): Promise<Uint8Array> {
     const n = t.cols.length, fill = (argb: string) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
     ws.columns = t.cols.map(x => ({ width: x.w }));
     ws.mergeCells(1, 2, 1, Math.max(n, 2)); ws.mergeCells(2, 1, 2, n); ws.mergeCells(3, 1, 3, n);
-    const k = Math.min(60 / size.h, ((t.cols[0].w ?? 12) * 7 - 4) / size.w); ws.getRow(1).height = 51; ws.addImage(img, { tl: { col: .05, row: .06 }, ext: { width: Math.round(size.w * k), height: Math.round(size.h * k) }, editAs: 'absolute' });
+    const k = Math.min(46 / size.h, 128 / size.w, ((t.cols[0].w ?? 12) * 7 - 4) / size.w); ws.getRow(1).height = 42; ws.addImage(img, { tl: { col: .05, row: .06 }, ext: { width: Math.round(size.w * k), height: Math.round(size.h * k) }, editAs: 'absolute' });
     const who = ws.getCell(1, 2); who.value = `${L('إعداد', 'Prepared by')}: ${preparer()}\n${L('تاريخ الإصدار', 'Issued')}: ${issued()}`; who.font = { bold: true, color: { argb: 'FF27272A' } }; who.alignment = { wrapText: true, vertical: 'middle', horizontal: side, indent: 1 };
     const a = ws.getCell(2, 1); a.value = `CocaCola SD — ${t.title}`; a.font = { bold: true, size: 15, color: { argb: 'FFFFFFFF' } }; a.fill = fill(RED); a.alignment = { vertical: 'middle', horizontal: rtl() ? 'right' : 'left', indent: 1 }; ws.getRow(2).height = 30;
     const b = ws.getCell(3, 1); b.value = t.sub ?? ''; b.font = { color: { argb: 'FF52525B' } }; b.alignment = { horizontal: rtl() ? 'right' : 'left', indent: 1 };
