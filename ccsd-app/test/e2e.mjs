@@ -51,6 +51,10 @@ try {
       if (tag === 'ar' || tag === 'phone') { await page.keyboard.press('Control+8'); await page.locator('.tb tbody tr').nth(8).click(); await page.waitForSelector('.skuhead'); await page.waitForTimeout(shots ? 600 : 60); await wide(tag + '/product'); if (shots) await page.screenshot({ path: `${shots}/${tag}-product.png`, fullPage: true }); }
     }
   });
+  await step('figures typed very fast into two cells are not taken for a barcode scan', async () => {
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.keyboard.press('Control+2'); await cell(6, 1).waitFor(); await page.evaluate(() => { const put = (c, v) => { const e = document.querySelector(`[data-cell="${c}"]`); e.focus(); for (const k of v) e.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); return e; }; put('6:0', '1520'); const e = put('6:1', '1250'), k = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); e.dispatchEvent(k); });
+    await page.waitForTimeout(150); assert.equal(await page.locator('.modal').count(), 0); assert.equal(await page.locator('.toast', { hasText: '15201250' }).count(), 0);
+  });
   await step('root causes: a swapped digit is explained, corrected with one tap, and undone', async () => {
     await page.setViewportSize({ width: 1440, height: 900 }); await page.keyboard.press('Control+2'); await cell(6, 0).click(); await page.keyboard.type('1520'); await cell(6, 1).click(); await page.keyboard.type('1250'); await page.keyboard.press('Enter');
     await page.keyboard.press('Control+4'); await page.locator('.probs button', { hasText: 'تبديل رقمين' }).first().click(); await page.locator('.whys .root').first().waitFor(); await btn('هيكل السمكة').click(); await page.locator('.bone.hit').waitFor(); await shot('fishbone');

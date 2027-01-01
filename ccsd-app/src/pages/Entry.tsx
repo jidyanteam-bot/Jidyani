@@ -118,10 +118,10 @@ export function Entry() {
   const found = (cs: string[]) => { closeModal(); const p = activeProducts().find(x => x.barcode && cs.includes(x.barcode)); if (p) open(p); else openModal(<NewCode code={cs[0]} onPick={open} />); }, onCode = useRef(found); onCode.current = found;
   // A USB or Bluetooth scanner types its code like a very fast keyboard, wherever the cursor is. The cell gets its figure back.
   useEffect(() => {
-    let buf = '', last = 0;
+    let buf = '', last = 0, at: EventTarget | null = null;
     const key = (e: KeyboardEvent) => {
       if (modalOpen() || e.ctrlKey || e.altKey || e.metaKey) { buf = ''; return; }
-      const gap = e.timeStamp - last; last = e.timeStamp; if (gap > 35) buf = '';
+      const gap = e.timeStamp - last; last = e.timeStamp; if (gap > 35 || e.target !== at) buf = ''; at = e.target;   // one scan never spans two cells
       if (e.key.length === 1) { buf += e.key; return; }
       if (e.key === 'Enter' && buf.length >= 8 && /^[\w-]+$/.test(buf)) { const code = buf, el = document.activeElement as HTMLElement | null; buf = ''; e.preventDefault(); e.stopPropagation(); if (el?.dataset.cell) { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); el.blur(); } haptic(); onCode.current([code]); }
       else if (e.key !== 'Shift') buf = '';
