@@ -93,7 +93,7 @@ async function read(bytes) {
 /** A PDF made by a program holds its text exactly; only a scanned one has to be looked at. */
 async function pdf(bytes) {
   if (process.type) Object.defineProperty(process, 'type', { value: 'browser', configurable: true }); // pdf.js takes any other Electron process for a web page
-  const lib = await import('pdfjs-dist/legacy/build/pdf.mjs'), root = path.dirname(require.resolve('pdfjs-dist/package.json')), doc = await lib.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, standardFontDataUrl: path.join(root, 'standard_fonts') + path.sep, cMapUrl: path.join(root, 'cmaps') + path.sep, cMapPacked: true, verbosity: 0 }).promise, pages = [];
+  const lib = await import('pdfjs-dist/legacy/build/pdf.mjs'), root = path.dirname(require.resolve('pdfjs-dist/package.json')), doc = await lib.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, standardFontDataUrl: path.join(root, 'standard_fonts') + '/', cMapUrl: path.join(root, 'cmaps') + '/', cMapPacked: true, verbosity: 0 }).promise, pages = [];
   for (let n = 1; n <= Math.min(doc.numPages, 20); n++) {
     const pg = await doc.getPage(n), v = pg.getViewport({ scale: 1 }), words = [];
     for (const it of (await pg.getTextContent()).items) {

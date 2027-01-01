@@ -9,7 +9,7 @@ class Engine {
     clearTimeout(this.timer); this.timer = setTimeout(() => (this.wait.size || this.busy ? this.start() : this.stop()), IDLE);
     if (this.child) return this.child;
     const c = utilityProcess.fork(path.join(__dirname, this.file), [this.dir], { serviceName: `CocaCola SD ${this.file}`, stdio: 'ignore' });
-    c.on('message', (m) => { const w = this.wait.get(m.id); if (!w) return this.onEvent?.(m); this.wait.delete(m.id); if (m.err) w.rej(new Error(m.err)); else w.res(m.v); });
+    c.on('message', (m) => { const w = this.wait.get(m.id); if (!w) return this.onEvent?.(m); this.wait.delete(m.id); if (m.err) { console.error(`${this.file}: ${m.err}`); w.rej(new Error(m.err)); } else w.res(m.v); });
     c.on('exit', () => { if (this.child !== c) return; this.child = null; for (const w of this.wait.values()) w.rej(new Error('engine')); this.wait.clear(); if (this.busy) { this.busy = false; this.onEvent?.({ type: 'error', value: 'engine' }); } });
     return (this.child = c);
   }
