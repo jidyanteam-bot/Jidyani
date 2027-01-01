@@ -3,7 +3,7 @@ name: Build APK
 on:
   push:
     branches: [ main, master ]
-    paths-ignore: [ 'cocacola-sd/**', '.github/workflows/build-cocacola.yml', 'desktop-capo/**', '.github/workflows/build-capo-windows.yml' ]
+    paths-ignore: [ 'cocacola-sd/**', '.github/workflows/build-cocacola.yml', 'desktop-capo/**', '.github/workflows/build-capo-windows.yml', 'desktop-ccsd/**', '.github/workflows/build-ccsd-windows.yml' ]
   workflow_dispatch:
 
 permissions:
