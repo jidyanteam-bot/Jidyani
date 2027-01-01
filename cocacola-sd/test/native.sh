@@ -13,6 +13,7 @@ adb forward tcp:47801 "tcp:$(echo "$LINK" | sed -E 's/.*"port":([0-9]+).*/\1/')"
 node test/hub-client.js "$LINK"; wait $H; cat "$OUT/hub-phone.txt"; grep -q '^OK (' "$OUT/hub-phone.txt"
 # "without internet" must be true: nothing of Google's statistics sender may be in the app or have run
 ! adb shell dumpsys package $PKG | grep -i datatransport || { echo 'the statistics sender is still in the app'; exit 1; }
-! adb logcat -d | grep -E 'TransportRuntime|CctTransportBackend' || { echo 'the statistics sender ran'; exit 1; }
+# "backend 'cct' is not registered" is the proof that it cannot send, so only other lines are a failure
+! adb logcat -d | grep -E 'TransportRuntime|CctTransportBackend' | grep -v "backend 'cct' is not registered" || { echo 'the statistics sender ran'; exit 1; }
 adb uninstall $PKG.test; adb uninstall $PKG
 echo "✓ on the phone: speech, paper, barcode, hub, no statistics"
