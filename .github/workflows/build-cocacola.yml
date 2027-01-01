@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  APP_VERSION: 3.1.${{ github.run_number }}
+  APP_VERSION: 3.2.${{ github.run_number }}
 
 jobs:
   page:
@@ -32,6 +32,8 @@ jobs:
         run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium 
       - run: npm run e2e
       - run: node test/phone.mjs
+      - run: node test/quality.mjs
+      - run: node test/autofix.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: page

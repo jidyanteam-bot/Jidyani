@@ -8,18 +8,19 @@ import { mergeDay, setCell } from './merge';
 import { Firebase, authErr, isConflict, isNet, netOn, type CloudCfg, type SyncState } from './cloud';
 import { hashPw, rndSalt } from './crypto';
 import { APP_VERSION, autoBackup, hasAutoBackup, hub } from './platform';
-import type { Cfg, Change, Day, Hist, LogRow, Month, Num, Product, Row, Trash, User } from './types';
+import { setLearning } from './rca';
+import type { Cfg, Change, Day, Hist, Learn, LogRow, Month, Num, Product, Q, Row, Trash, User } from './types';
 import seed from './seed.json';
 
 /** Full daily detail is kept this long (v1 kept 31 days), monthly summaries for three years. */
 export const KEEP_DAYS = 400, KEEP_MONTHS = 36, TRASH_DAYS = 30;
-export type View = 'home' | 'entry' | 'returns' | 'analytics' | 'products' | 'product' | 'archive' | 'settings' | 'causes';
+export type View = 'quality' | 'reports' | 'home' | 'entry' | 'returns' | 'analytics' | 'products' | 'product' | 'archive' | 'settings' | 'causes';
 interface Dirty { c: string; id: string; sub?: string; key?: string; n?: number }
 
 export const S = {
   phase: 'boot' as 'boot' | 'fatal' | 'auth' | 'app', locked: false,
   user: null as User | null, users: [] as User[], products: [] as Product[], cfg: { ...DEF_CFG } as Cfg,
-  days: new Map<string, Day>(), months: new Map<string, Month>(), trash: [] as Trash[],
+  days: new Map<string, Day>(), months: new Map<string, Month>(), trash: [] as Trash[], quality: new Map<string, Q>(), qV: 0,
   view: 'home' as View, date: today(), sku: null as string | null, sec: 'open',
   hist: [] as Hist[], redo: [] as Hist[], save: 'idle' as 'idle' | 'saving' | 'saved' | 'error',
   sync: 'off' as SyncState, syncErr: '', lastSync: 0, pending: 0, dataV: 0,
@@ -253,6 +254,7 @@ export async function sync(full = false) {
     for (const x of [...dirty]) {
       if (x.c === 'days') await pushDay(x);
       else if (x.c === 'del') await cloud.del(x.sub!, x.key!).catch(e => { if (isNet(e)) throw e; });
+      else if (x.c === 'quality') { const r = S.quality.get(x.id); if (r) await cloud.put('quality', x.id, r); }
       else if (x.c === 'config') await cloud.put('config', 'main', S.cfg);
       else if (x.c === 'users') { const u = await DB.get<User>('users', x.id); if (u) await cloud.put('users', x.id, pubUser(u)); }
       else if (x.c === 'products') { const p = S.products.find(y => y.code === x.id); if (p) await cloud.put('products', x.id, p); }
@@ -262,6 +264,7 @@ export async function sync(full = false) {
     // the 10-minute overlap tolerates clocks that disagree; v1 devices still stamp uploads with their edit time
     const since = full ? 0 : S.lastSync - 6e5, cut = minDate();
     const [days, months, products, config, users] = await Promise.all([cloud.since<Day>('days', since), cloud.since<Month>('months', since), cloud.since<Product>('products', since), cloud.since<Cfg>('config', since), cloud.since<User>('users', since)]);
+    for (const r of await cloud.since<Q>('quality', since).catch(e => { if (/404/.test(String((e as Error).message))) return [] as Q[]; /* an older hub does not know these records */ throw e; })) if (r?.id && (r.updatedAt || 0) > (S.quality.get(r.id)?.updatedAt || 0)) { S.quality.set(r.id, r); await keepQ(); }
     const newer = (a: { updatedAt?: number }, b?: { updatedAt?: number }) => !b || (a.updatedAt || 0) > (b.updatedAt || 0);
     for (const d of days) if (isDate(d.date) && d.date >= cut) await takeDay(d);
     for (const r of months) {
@@ -300,7 +303,7 @@ export function setNet(on: boolean) {
   emit(); if (on) void sync(true);
 }
 export async function markAllDirty() {
-  await queue([...[...S.days.keys()].map(id => ({ c: 'days', id })), ...[...S.months.keys()].map(id => ({ c: 'months', id })), ...S.products.map(p => ({ c: 'products', id: p.code })), ...(await DB.all<User>('users')).map(u => ({ c: 'users', id: u.username })), { c: 'config', id: 'main' }]);
+  await queue([...[...S.days.keys()].map(id => ({ c: 'days', id })), ...[...S.months.keys()].map(id => ({ c: 'months', id })), ...S.products.map(p => ({ c: 'products', id: p.code })), ...(await DB.all<User>('users')).map(u => ({ c: 'users', id: u.username })), { c: 'config', id: 'main' }, ...[...S.quality.keys()].map(id => ({ c: 'quality', id }))]);
 }
 /* for the self-repair in health.ts */
 export const inner = {
@@ -412,10 +415,20 @@ export async function saveCfg(c: Partial<Cfg>) {
   await DB.setMeta('cfg', S.cfg); setProducts(S.products); await queue([{ c: 'config', id: 'main' }]); void log(L('تعديل حدود التنبيه', 'Thresholds changed')); emit();
 }
 
+/* ---------- quality records ---------- */
+const learned = () => Object.fromEntries([...S.quality.values()].filter(r => r.kind === 'learn').map(r => [r.id.slice(6), r as Learn]));
+async function keepQ() { setLearning(learned()); S.qV++; await DB.setMeta('quality', [...S.quality.values()]); }
+export async function saveQ<T extends Q>(r: T) {
+  S.quality.set(r.id, { ...r, updatedAt: Date.now(), updatedBy: S.user?.username || '' }); await keepQ(); await queue([{ c: 'quality', id: r.id }]); emit();
+}
+export const listQ = <T extends Q>(kind: T['kind']) => [...S.quality.values()].filter(r => r.kind === kind && !r.deleted) as T[];
+/** A person accepted or took back a correction: that kind of cause is trusted more, or less, from now on. */
+export async function teach(cause: string, ok: boolean) { const id = 'learn-' + cause, r = (S.quality.get(id) as Learn) ?? { id, kind: 'learn', ok: 0, no: 0 }; await saveQ<Learn>({ ...r, ok: r.ok + (ok ? 1 : 0), no: r.no + (ok ? 0 : 1) }); }
+
 /* ---------- backup ---------- */
 export async function backupText() {
   await flush();
-  return JSON.stringify({ app: 'ccsd_stock', v: 3, ver: APP_VERSION, at: new Date().toISOString(), products: S.products, days: [...S.days.values()], months: [...S.months.values()], users: await DB.all('users'), trash: S.trash, cfg: S.cfg });
+  return JSON.stringify({ app: 'ccsd_stock', v: 3, ver: APP_VERSION, at: new Date().toISOString(), products: S.products, days: [...S.days.values()], months: [...S.months.values()], users: await DB.all('users'), trash: S.trash, cfg: S.cfg, quality: [...S.quality.values()] });
 }
 /** Merges a v1/v2/v3 backup into this device. Nothing newer on the device is overwritten. */
 export async function restoreBackup(text: string) {
@@ -426,6 +439,8 @@ export async function restoreBackup(text: string) {
   const ps: Product[] = list('products').filter(x => typeof x?.code === 'string' && typeof x.name === 'string' && !((S.products.find(p => p.code === x.code)?.updatedAt || 0) > (x.updatedAt || 0)));
   await DB.putAll('products', ps); setProducts([...S.products.filter(p => !ps.some(x => x.code === p.code)), ...ps]); ps.forEach(p => q.push({ c: 'products', id: p.code }));
   if (o.cfg && (o.cfg.updatedAt || 0) > (S.cfg.updatedAt || 0)) { S.cfg = { ...DEF_CFG, ...o.cfg }; await DB.setMeta('cfg', S.cfg); setProducts(S.products); q.push({ c: 'config', id: 'main' }); }
+  for (const r of list('quality') as Q[]) if (typeof r?.id === 'string' && (r.updatedAt || 0) > (S.quality.get(r.id)?.updatedAt || 0)) { S.quality.set(r.id, r); q.push({ c: 'quality', id: r.id }); }
+  await keepQ();
   const ds: Day[] = list('days').filter(d => isDate(d?.date) && d.data && typeof d.data === 'object').map(d => mergeDay(S.days.get(d.date), { ...d, ts: d.ts || {} }));
   await DB.putAll('days', ds); ds.forEach(d => { S.days.set(d.date, d); q.push({ c: 'days', id: d.date }); });
   for (const m of list('months') as Month[]) {
@@ -436,7 +451,7 @@ export async function restoreBackup(text: string) {
   const have = await DB.all<User>('users');
   if (!have.length || isAdmin()) await DB.putAll('users', list('users').filter(u => NAME_RE.test(u?.username) && !have.some(h => h.username === u.username)));
   S.users = await DB.all('users'); S.dataV++;
-  await rebuildMonths(S.months.keys()); await queue(q); await retention(); S.trash = await DB.all('trash');
+  await rebuildMonths([...S.months.keys(), ...ds.map(d => d.date.slice(0, 7))]); await queue(q); await retention(); S.trash = await DB.all('trash');
   void log(L('استعادة نسخة', 'Backup restored')); emit();
   return ds.length;
 }
@@ -481,7 +496,7 @@ export async function init() {
     }
     await DB.putAll('days', out); await DB.setMeta('seeded', 1);
   }
-  S.cfg = { ...DEF_CFG, ...(await DB.meta<Cfg>('cfg')) };
+  S.cfg = { ...DEF_CFG, ...(await DB.meta<Cfg>('cfg')) }; for (const r of (await DB.meta<Q[]>('quality')) ?? []) S.quality.set(r.id, r); setLearning(learned());
   const [products, days, months, trash, users] = await Promise.all([DB.all<Product>('products'), DB.all<Day>('days'), DB.all<Month>('months'), DB.all<Trash>('trash'), DB.all<User>('users')]);
   setProducts(products); S.trash = trash; S.users = users;
   for (const d of days) S.days.set(d.date, d.ts ? d : { ...d, ts: {} });

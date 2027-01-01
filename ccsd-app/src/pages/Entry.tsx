@@ -3,7 +3,8 @@ import { ClipboardPaste, Copy, Eraser, FileDown, FileUp, LayoutGrid, Mic, MoreVe
 import { S, carryForward, clearSku, commit, dayOf, deleteDay, edit, emit, filledDays, redo, toast, type as typeCell, undo, useApp } from '../core/store';
 import { G5, activeProducts, calcDay, calcG5, calcSku, rowHas, type Calc } from '../core/calc';
 import { L } from '../core/i18n';
-import { N, blank, fmtq, latinDigits, longDate, parseImported, parseNum, pct, sgn, tstr } from '../core/util';
+import { slips } from '../core/rca';
+import { N, addDays, blank, fmtq, latinDigits, longDate, parseImported, parseNum, pct, sgn, tstr } from '../core/util';
 import type { Change, Num, Row } from '../core/types';
 import { Btn, Card, Empty, ModalHead, Seg, Tag, catColor, catName, closeModal, confirm, cx, openModal, type Tone } from '../ui/kit';
 import { importTemplate, savedToast, templateBytes } from '../core/reports';
@@ -34,6 +35,12 @@ export const SECS = (): Sec[] => {
 const get = (r: Row | undefined, c: Col): Num => { const v = r?.[c.f]; return ((c.i != null ? (Array.isArray(v) ? v[c.i] : null) : Array.isArray(v) ? null : v) ?? null) as Num; };
 const focusCell = (r: number, k: number) => { const el = document.querySelector<HTMLInputElement>(`[data-cell="${r}:${k}"]`); el?.focus(); el?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return !!el; };
 
+/** Mistake-proofing: if the figure misses the one it should equal by exactly one typing slip, ask at once. */
+function ask(date: string, code: string, f: string, n: Num) {
+  if (n == null || (f !== 'po' && f !== 'bo')) return; const r = S.days.get(date)?.data[code], y = S.days.get(addDays(date, -1))?.data[code];
+  const want = f === 'po' ? (blank(r?.bo) ? null : N(r!.bo)) : rowHas(y) ? calcSku(y).O : null, s = want && want !== n ? slips(n).find(x => x.to === want) : null; if (!s) return;
+  const p = S.products.find(x => x.code === code); toast(L(`${p?.name}: كتبت ${fmtq(n)}. هل تقصد ${fmtq(want)}؟ (${s.what})`, `${p?.name}: you typed ${fmtq(n)}. Did you mean ${fmtq(want)}? (${s.what})`), [[L('نعم، صحّح', 'Yes, fix it'), () => void edit([{ date, code, f, i: null, old: n, val: want }])]]);
+}
 interface CellP { date: string; code: string; col: Col; value: Num; r: number; k: number; usual?: number; cards?: boolean; onPaste?: (r: number, k: number, text: string) => void; label: string }
 const Cell = memo(function Cell({ date, code, col: c, value, r, k, usual, cards, onPaste, label }: CellP) {
   const [txt, setTxt] = useState<string | null>(null), start = useRef<Num>(null), touched = useRef(false), fresh = useRef(false);
@@ -41,7 +48,7 @@ const Cell = memo(function Cell({ date, code, col: c, value, r, k, usual, cards,
     if (touched.current) {
       const n = parseNum(txt ?? '');
       if (n === undefined) { typeCell(date, code, c.f, c.i, start.current); toast(L(`«${txt}» ليس رقماً، أُعيدت القيمة السابقة`, `“${txt}” is not a number; the previous value was kept`), undefined, 'err'); }
-      else { if (n !== value) typeCell(date, code, c.f, c.i, n); if (n !== start.current) commit([{ date, code, f: c.f, i: c.i, old: start.current, val: n }]); start.current = n; }
+      else { if (n !== value) typeCell(date, code, c.f, c.i, n); if (n !== start.current) commit([{ date, code, f: c.f, i: c.i, old: start.current, val: n }]); if (n !== start.current) ask(date, code, c.f, n); start.current = n; }
     }
     touched.current = false;
   };

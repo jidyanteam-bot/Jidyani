@@ -5,7 +5,7 @@ export interface Day { date: string; data: Record<string, Row>; ts: Ts; updatedA
 export interface Product { code: string; name: string; cat: string; unit: string; order: number; active: boolean; note?: string; /** as printed on the carton */ barcode?: string; /** SAP material number */ sap?: string; /** descriptions on printed reports that a person matched to this SKU */ alias?: string[]; updatedAt?: number; updatedBy?: string }
 export interface User { username: string; name: string; role: 'admin' | 'user'; salt?: string; hash?: string; created?: number; disabled?: boolean; updatedAt?: number }
 export interface Cfg { crit: number; rop: number; kpi: number; auditHigh: number; auditMed: number; lead: number; safety: number; updatedAt?: number; updatedBy?: string }
-export interface DaySum { gi: number; wave: number; load: number; ret: number; dmg: number; grn: number; dep: number; P: number; O: number; neg: number; sku: Record<string, { gi: number; ret: number; dmg: number; grn: number; P: number }> }
+export interface DaySum { gi: number; wave: number; load: number; ret: number; dmg: number; grn: number; dep: number; P: number; O: number; neg: number; /** totals of every section, see measures() in calc.ts */ s?: Record<string, number>; sku: Record<string, { gi: number; ret: number; dmg: number; grn: number; P: number }> }
 export interface Month {
   month: string; gi: number; wave: number; load: number; ret: number; dmg: number; grn: number; dep: number;
   perSku: Record<string, { gi: number; ret: number; dmg: number; grn: number; P: number }>;
@@ -16,3 +16,10 @@ export interface LogRow { id?: number; ts: number; user: string; action: string;
 /** One reversible change: a single value, one trip inside an array field (i), or a whole field. */
 export interface Change { date: string; code: string; f: string; i?: number | null; old: Num | Num[]; val: Num | Num[] }
 export interface Hist { changes: Change[]; trash?: Trash }
+/** Shared quality records: corrective actions, day sign-offs, ISO answers and certificates, and what the app learned from people. */
+export interface Q { id: string; kind: 'capa' | 'close' | 'iso' | 'cert' | 'learn'; updatedAt?: number; updatedBy?: string; deleted?: boolean }
+export interface Capa extends Q { kind: 'capa'; title: string; why: string; act: string; prevent: string; sec: string; owner?: string; due: string; opened: string; done?: string; /** what must not come back */ watch?: { kind: string; code?: string } }
+export interface Close extends Q { kind: 'close'; date: string; at: number; by: string; gates: string[]; failed: string[] }
+export interface IsoAnswer extends Q { kind: 'iso'; a: 'yes' | 'part' | 'no' | 'na'; note?: string }
+export interface Cert extends Q { kind: 'cert'; std: string; edition: string; no: string; body: string; accreditor?: string; scope?: string; issued: string; expires: string; lastAudit?: string }
+export interface Learn extends Q { kind: 'learn'; ok: number; no: number }

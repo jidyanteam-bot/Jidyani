@@ -54,8 +54,8 @@ final class Hub {
     static final int PORT = 47800;
     private static final int MAX = 64 * 1024 * 1024, URL64 = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
     private static final long DAY = 86400000L;
-    private static final List<String> COLS = Arrays.asList("days", "months", "products", "config", "users");
-    private static final List<String> ADMIN_ONLY = Arrays.asList("products", "config", "users");
+    private static final List<String> COLS = Arrays.asList("days", "months", "products", "config", "users", "quality");
+    private static final List<String> ADMIN_ONLY = Arrays.asList("products", "config", "users", "quality");
     private static final byte[] ASK = "ask".getBytes(StandardCharsets.US_ASCII);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static Hub instance;

@@ -9,7 +9,7 @@ import type { Change, Num } from './types';
 
 type Cell = string | number | null | undefined;
 export interface Col { h: string; w?: number; t?: 'num' | 'pct' | 'var' | 'text' }
-export interface Table { name: string; title: string; sub?: string; cols: Col[]; rows: Cell[][]; total?: Cell[] }
+export interface Table { name: string; title: string; sub?: string; cols: Col[]; rows: Cell[][]; total?: Cell[]; /** formats of single rows that differ from their column */ types?: (Col['t'][] | undefined)[] }
 const c = (h: string, t: Col['t'] = 'num', w = t === 'text' ? 22 : 12): Col => ({ h, t, w });
 
 const repL = () => ({ healthy: L('سليم', 'Healthy'), reorder: L('إعادة طلب', 'Reorder'), critical: L('حرج', 'Critical'), stockout: L('نفاد', 'Stockout') });
@@ -89,8 +89,10 @@ const loadExcel = () => excel ??= new Promise((res, rej) => {
 const RED = 'FFC8102E', line = { style: 'thin', color: { argb: 'FFE4E4E7' } };
 export async function toXlsx(ts: Table[], lib?: any): Promise<Uint8Array> {
   const X = lib ?? await loadExcel(), wb = new X.Workbook(); wb.creator = 'CocaCola SD'; wb.created = new Date();
+  const used = new Set<string>();
   for (const t of ts) {
-    const ws = wb.addWorksheet(t.name.slice(0, 31), { views: [{ state: 'frozen', xSplit: t.cols[1]?.t === 'text' ? 2 : 1, ySplit: 4, rightToLeft: rtl(), showGridLines: false }], pageSetup: { orientation: t.cols.length > 7 ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
+    let nm = t.name.replace(/[\\/*?:[\]]/g, ' ').slice(0, 31); for (let i = 2; used.has(nm.toLowerCase()); i++) nm = `${nm.slice(0, 27)} ${i}`; used.add(nm.toLowerCase());
+    const ws = wb.addWorksheet(nm, { views: [{ state: 'frozen', xSplit: t.cols[1]?.t === 'text' ? 2 : 1, ySplit: 4, rightToLeft: rtl(), showGridLines: false }], pageSetup: { orientation: t.cols.length > 7 ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
     const n = t.cols.length, fill = (argb: string) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
     ws.columns = t.cols.map(x => ({ width: x.w }));
     ws.mergeCells(1, 1, 1, n); ws.mergeCells(2, 1, 2, n);
@@ -99,8 +101,9 @@ export async function toXlsx(ts: Table[], lib?: any): Promise<Uint8Array> {
     const h = ws.getRow(4); h.height = 32;
     t.cols.forEach((x, i) => { const k = h.getCell(i + 1); k.value = x.h; k.font = { bold: true, color: { argb: 'FFFFFFFF' } }; k.fill = fill('FF27272A'); k.alignment = { wrapText: true, vertical: 'middle', horizontal: x.t === 'text' ? (rtl() ? 'right' : 'left') : 'center' }; });
     const put = (r: Cell[], y: number, total = false) => r.forEach((v, i) => {
-      const k = ws.getRow(y).getCell(i + 1), ty = t.cols[i].t; k.value = v === '' ? null : v ?? null; k.border = { bottom: line };
-      if (ty !== 'text') { k.numFmt = ty === 'pct' ? '0.0%' : ty === 'var' ? '+#,##0.##;[Red]-#,##0.##;0' : '#,##0.##;[Red]-#,##0.##;0'; if (Number.isInteger(v)) k.numFmt = k.numFmt.replace(/\.##/g, ''); k.alignment = { horizontal: 'center' }; }
+      const k = ws.getRow(y).getCell(i + 1), ty = (!total && t.types?.[y - 5]?.[i]) || t.cols[i].t; k.value = v === '' ? null : v ?? null; k.border = { bottom: line };
+      if (ty !== 'text') { k.numFmt = ty === 'pct' ? '0.0%' : ty === 'var' ? '+#,##0.##;[Red]-#,##0.##;0' : '#,##0.##;[Red]-#,##0.##;0'; if (Number.isInteger(v)) k.numFmt = k.numFmt.replace(/\.##/g, ''); k.alignment = { horizontal: 'center', vertical: 'top' }; }
+      else k.alignment = { wrapText: true, vertical: 'top', horizontal: rtl() ? 'right' : 'left' };
       if (total) { k.font = { bold: true }; k.fill = fill('FFF4F4F5'); }
       else if (ty === 'var' && typeof v === 'number') k.fill = fill(v === 0 ? 'FFE7F6EE' : v < 0 ? 'FFFDE8EA' : 'FFFFF3DC');
     });
@@ -112,16 +115,16 @@ export async function toXlsx(ts: Table[], lib?: any): Promise<Uint8Array> {
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[x]!);
 const show = (v: Cell, t: Col['t']) => v == null || v === '' ? '—' : typeof v === 'string' ? esc(v) : t === 'pct' ? pct(v) : t === 'var' ? (v === 0 ? '✓' : sgn(v)) : fmtq(v);
 export function toPrintHtml(ts: Table[]) {
-  const row = (t: Table, r: Cell[], tag = '') => `<tr class="${tag}">${r.map((v, i) => { const ty = t.cols[i].t; return `<td class="${ty === 'text' ? 'tx' : 'nu'} ${ty === 'var' && typeof v === 'number' && v ? (v < 0 ? 'neg' : 'pos') : typeof v === 'number' && v < 0 ? 'neg' : ''}"><bdi>${v === '' ? '' : show(v, ty)}</bdi></td>`; }).join('')}</tr>`;
+  const row = (t: Table, r: Cell[], tag = '', n = -1) => `<tr class="${tag}">${r.map((v, i) => { const ty = t.types?.[n]?.[i] || t.cols[i].t; return `<td class="${ty === 'text' ? 'tx' : 'nu'} ${ty === 'var' && typeof v === 'number' && v ? (v < 0 ? 'neg' : 'pos') : typeof v === 'number' && v < 0 ? 'neg' : ''}"><bdi>${v === '' ? '' : show(v, ty)}</bdi></td>`; }).join('')}</tr>`;
   return ts.map(t => `<section><header><div><b>CocaCola SD</b><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></div><small>${esc(S.user?.name)}<br>${esc(new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</small></header>
-    <table><thead><tr>${t.cols.map(x => `<th class="${x.t === 'text' ? 'tx' : 'nu'}">${esc(x.h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => row(t, r)).join('')}${t.total ? row(t, t.total, 'tot') : ''}</tbody></table></section>`).join('');
+    <table><thead><tr>${t.cols.map(x => `<th class="${x.t === 'text' ? 'tx' : 'nu'}">${esc(x.h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, n) => row(t, r, '', n)).join('')}${t.total ? row(t, t.total, 'tot') : ''}</tbody></table></section>`).join('');
 }
 
 export async function runExport(kind: Kind, arg: string, format: Format) {
-  await flush();
-  const tables = build(kind, arg);
+  await flush(); await exportTables(`CCSD_${FILE[kind]}_${kind === 'year' ? today() : arg}`, build(kind, arg), format);
+}
+export async function exportTables(base: string, tables: Table[], format: Format) {
   if (!tables.some(t => t.rows.length)) return toast(L('لا توجد بيانات لهذا التقرير', 'No data for this report'));
-  const base = `CCSD_${FILE[kind]}_${kind === 'year' ? today() : arg}`;
   try {
     if (format === 'pdf') {
       let el = document.getElementById('print'); if (!el) { el = document.createElement('div'); el.id = 'print'; document.body.append(el); }

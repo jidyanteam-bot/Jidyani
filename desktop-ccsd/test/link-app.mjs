@@ -7,7 +7,7 @@ const start = async who => { const app = await _electron.launch({ executablePath
 const entry = async p => { await p.keyboard.press('Control+2'); await p.waitForSelector('.chips'); if (!await p.locator('.gridwrap').count()) await p.locator('.bar .seg button').first().click(); await p.waitForSelector('.gridwrap'); };
 const cell = (p, r, c) => p.locator(`[data-cell="${r}:${c}"]`), type = async (p, r, c, v) => { await cell(p, r, c).click(); await p.keyboard.type(v); await p.keyboard.press('Enter'); };
 const sees = (p, r, c, v, ms = 6000) => p.waitForFunction(([k, x]) => document.querySelector(`[data-cell="${k}"]`)?.value === x, [`${r}:${c}`, v], { timeout: ms });
-const settings = async p => { await p.keyboard.press('Control+8'); await p.locator('.subnav button').nth(1).click(); };
+const settings = async p => { await p.keyboard.press('Control+0'); await p.locator('.subnav button').nth(1).click(); };
 let pc, ph, code;
 try {
   [pc, ph] = await Promise.all([start('pc'), start('phone')]);

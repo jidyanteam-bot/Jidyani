@@ -3,7 +3,7 @@
    check passes again. Stock figures are never changed here, except values that are not numbers at all. */
 import { DB } from './db';
 import { L } from './i18n';
-import { S, cloud, dailyBackup, edit, emit, filledDays, flush, inner, isAdmin, log, rebuildMonths, summarise, sync, toast, undo } from './store';
+import { S, cloud, dailyBackup, edit, emit, filledDays, flush, inner, isAdmin, log, rebuildMonths, summarise, sync, teach, toast, undo } from './store';
 
 import { hasAutoBackup, hub, listBackups, readBackup } from './platform';
 import { certain, problemsOf, type Bone } from './rca';
@@ -123,21 +123,23 @@ export async function inspect() {
   } finally { H.busy = false; emit(); }
 }
 
-/* ---------- certain stock corrections, only when the admin turned this on ---------- */
-export const autoOn = () => localStorage.getItem('ccsd_autofix') === '1';
+/* ---------- certain stock corrections, unless the admin turned this off ---------- */
+export const autoOn = () => localStorage.getItem('ccsd_autofix') !== '0';
 export const setAuto = (on: boolean) => { localStorage.setItem('ccsd_autofix', on ? '1' : '0'); emit(); if (on) void inspect(); };
 async function autoFix() {
   const d = S.days.get(today());
   if (!autoOn() || !isAdmin() || !d || Date.now() - (d.updatedAt ?? 0) < 6e4 || /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) return;
+  const closed = S.quality.get('close-' + today()); if (closed && !closed.deleted) return;                          // signed off by a person
+  const ids: string[] = [];
   const seen = new Set<string>(JSON.parse(localStorage.getItem('ccsd_autofixed') || '[]')), fixed: string[] = [];
   for (const x of problemsOf({ days: S.days, date: today(), products: activeProducts() })) {
     const c = x.causes[0], k = `${x.date}|${x.id}|${c?.id}`; if (!certain(x) || seen.has(k)) continue;       // one that the person undid is not applied again
-    seen.add(k); edit(c.fix!); fixed.push(`${x.p.name}: ${c.fixText}`); void log(L('تصحيح تلقائي لسبب مؤكد', 'Certain cause corrected automatically'), `${x.p.name}: ${c.fixText}`);
+    seen.add(k); edit(c.fix!); ids.push(c.id.split(':')[0]); fixed.push(`${x.p.name}: ${c.fixText}`); void log(L('تصحيح تلقائي لسبب مؤكد', 'Certain cause corrected automatically'), `${x.p.name}: ${c.fixText}`);
     if (c.fix!.length > 1) break;                                                                             // the partner SKU must be analysed again first
   }
   if (!fixed.length) return;
   localStorage.setItem('ccsd_autofixed', JSON.stringify([...seen].slice(-300)));
-  toast(L(`صُحح تلقائياً: ${fixed.join('، ')}`, `Corrected automatically: ${fixed.join(', ')}`), [[L('تراجع', 'Undo'), () => void (async () => { for (const _ of fixed) await undo(); })()]]);
+  toast(L(`صُحح تلقائياً: ${fixed.join('، ')}`, `Corrected automatically: ${fixed.join(', ')}`), [[L('تراجع', 'Undo'), () => void (async () => { for (const _ of fixed) await undo(); for (const i of new Set(ids)) await teach(i, false); })()]]);
 }
 
 export function startHealth() {

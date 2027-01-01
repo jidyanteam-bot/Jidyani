@@ -44,6 +44,9 @@ it('delete day → recycle bin → restore', async () => {
 describe('sync', () => {
   beforeAll(async () => { await st.connectCloud({ apiKey: 'k', projectId: 'p' }, 'secret1'); });
   it('uploads everything on first connect', () => { expect(S.sync, S.syncErr).toBe('ok'); expect(read('/days/' + T).data.CC01.po).toBe(100); expect(JSON.stringify([...docs])).not.toContain(S.user!.hash); });
+  it('quality records go up, and a newer one from another device comes down', async () => {
+    await st.saveQ({ id: 'capa-1', kind: 'capa', title: 'a' } as any); await st.sync(true); expect(read('/quality/capa-1').title).toBe('a'); write('/quality/capa-1', { id: 'capa-1', kind: 'capa', title: 'b', updatedAt: Date.now() + 5 }, Date.now() + 5); await st.sync(true); expect((S.quality.get('capa-1') as any).title).toBe('b'); expect(S.pending).toBe(0);
+  });
   it('an edit made while its day is uploading is neither lost nor left unsent', async () => {
     st.type(T, 'CC02', 'po', null, 5);
     beforePatch = () => { beforePatch = null; st.type(T, 'CC02', 'po', null, 55); };

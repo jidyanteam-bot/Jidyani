@@ -9,6 +9,6 @@ const code = (c) => (e) => { assert.equal(e.code || e.message, c); return true; 
   tok = (await q({ op: 'signInWithPassword', u: 'boss', p: 'pass1234' })).idToken;
   await q({ op: 'put', c: 'days', id: 'd1', v: { a: 1, t: 'عربي' }, rev: null }); const g = await q({ op: 'get', c: 'days', id: 'd1' }); assert.deepEqual(g.v, { a: 1, t: 'عربي' });
   await assert.rejects(q({ op: 'put', c: 'days', id: 'd1', v: { a: 2 }, rev: null }), code('FAILED_PRECONDITION')); await q({ op: 'put', c: 'days', id: 'd1', v: { a: 2 }, rev: g.rev });
-  let n; for (let i = 0, seen = -1; i < 20 && !(n = await q({ op: 'get', c: 'days', id: 'fromPhone' })); i++) seen = await q({ op: 'wait', seen }); assert.equal(n.v.n, 7);
+  let n; for (let i = 0, seen = -1; i < 20 && !(n = await q({ op: 'get', c: 'days', id: 'fromPhone' })).v; i++) seen = await q({ op: 'wait', seen }); assert.equal(n.v.n, 7);
   await q({ op: 'put', c: 'days', id: 'done', v: { finished: true }, rev: null }); console.log('✓ phone as hub: accounts, documents, conflicts, waiting, wrong key');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1,5 +1,5 @@
 import { Component, useEffect, useState } from 'react';
-import { Archive, BarChart3, Boxes, CloudOff, Link2, CloudUpload, Download, Ellipsis, House, Languages, Microscope, LoaderCircle, Lock, LogOut, Moon, PencilLine, Cloud, CloudAlert, Search, Settings as Cog, Sun, Undo2, WifiOff, Check, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Archive, BarChart3, BadgeCheck, Boxes, FileChartColumn, CloudOff, Link2, CloudUpload, Download, Ellipsis, House, Languages, Microscope, LoaderCircle, Lock, LogOut, Moon, PencilLine, Cloud, CloudAlert, Search, Settings as Cog, Sun, Undo2, WifiOff, Check, TriangleAlert, type LucideIcon } from 'lucide-react';
 import logo from './logo.png';
 import { S, cloud, dismissToast, emit, flush, go, goBack, logout, redo, sync, toasts, undo, useApp, type View } from './core/store';
 import { L, getLang, setLang } from './core/i18n';
@@ -15,6 +15,8 @@ import { Returns } from './pages/Returns';
 import { Causes } from './pages/Causes';
 import { Analytics } from './pages/Analytics';
 import { Product, Products } from './pages/Products';
+import { Quality } from './pages/Quality';
+import { Reports } from './pages/Reports';
 import { ArchivePage } from './pages/Archive';
 import { Settings } from './pages/Settings';
 import { ExportDialog } from './pages/Export';
@@ -22,8 +24,8 @@ import { Palette } from './pages/Palette';
 
 export const NAV = (): [View, string, LucideIcon][] => [
   ['home', L('الرئيسية', 'Dashboard'), House], ['entry', L('الإدخال اليومي', 'Daily entry'), PencilLine], ['returns', L('المرتجعات', 'Returns'), Undo2],
-  ['causes', L('الأسباب الجذرية', 'Root causes'), Microscope], ['analytics', L('التحليلات', 'Analytics'), BarChart3], ['products', L('الأصناف', 'Products'), Boxes], ['archive', L('الأرشيف', 'Archive'), Archive], ['settings', L('الإعدادات', 'Settings'), Cog]];
-const PAGES: Record<View, () => React.ReactNode> = { home: Home, entry: Entry, returns: Returns, causes: Causes, analytics: Analytics, products: Products, product: Product, archive: ArchivePage, settings: Settings };
+  ['causes', L('الأسباب الجذرية', 'Root causes'), Microscope], ['quality', L('الجودة و ISO', 'Quality & ISO'), BadgeCheck], ['reports', L('التقارير', 'Reports'), FileChartColumn], ['analytics', L('التحليلات', 'Analytics'), BarChart3], ['products', L('الأصناف', 'Products'), Boxes], ['archive', L('الأرشيف', 'Archive'), Archive], ['settings', L('الإعدادات', 'Settings'), Cog]];
+const PAGES: Record<View, () => React.ReactNode> = { home: Home, entry: Entry, returns: Returns, causes: Causes, quality: Quality, reports: Reports, analytics: Analytics, products: Products, product: Product, archive: ArchivePage, settings: Settings };
 const DATED: View[] = ['home', 'entry', 'returns', 'causes', 'analytics', 'products', 'product'];
 export const openExport = () => openModal(<ExportDialog />);
 export const toggleLang = () => { setLang(getLang() === 'en' ? 'ar' : 'en'); emit(); };
@@ -42,7 +44,7 @@ export function App() {
       else if (k === 'KeyE') { e.preventDefault(); if (!modalOpen()) openExport(); }
       else if (k === 'KeyS') { e.preventDefault(); void flush(); }
       else if (!typing && !t.dataset.cell && !modalOpen() && (k === 'KeyZ' || k === 'KeyY')) { e.preventDefault(); void (k === 'KeyY' || e.shiftKey ? redo() : undo()); }
-      else if (/^Digit[1-8]$/.test(k) && !modalOpen()) { e.preventDefault(); t.blur(); go(NAV()[+k[5] - 1][0]); }
+      else if (/^Digit\d$/.test(k) && !modalOpen()) { e.preventDefault(); t.blur(); go(NAV()[(+k[5] + 9) % 10][0]); }
     };
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
   }, []);
@@ -81,7 +83,7 @@ function Shell() {
   return <div className={cx('shell', slim && 'slim')}>
     <aside className="side">
       <button className="brand" onClick={() => { localStorage.setItem('ccsd_slim', slim ? '0' : '1'); setSlim(!slim); }} title={L('طي القائمة', 'Collapse menu')}><img src={logo} alt="" /><span>CocaCola SD<small>{L('المخزون والمرتجعات', 'Stock & returns')}</small></span></button>
-      <nav>{nav.map(([v, l, I], i) => <button key={v} aria-current={active === v ? 'page' : undefined} title={`${l}  Ctrl+${i + 1}`} onClick={() => go(v)}><I /><span>{l}</span></button>)}</nav>
+      <nav>{nav.map(([v, l, I], i) => <button key={v} aria-current={active === v ? 'page' : undefined} title={`${l}  Ctrl+${(i + 1) % 10}`} onClick={() => go(v)}><I /><span>{l}</span></button>)}</nav>
       <button className="me" onClick={() => go('settings')}><i>{(S.user?.name || '?')[0].toUpperCase()}</i><span>{S.user?.name}<small>{S.user?.role === 'admin' ? L('مدير', 'Admin') : L('مستخدم', 'User')}</small></span></button>
     </aside>
     <div className="main">
@@ -98,7 +100,7 @@ function Shell() {
       <main key={S.view} className={'page p-' + S.view}><Guard><Page /></Guard></main>
     </div>
     <nav className="tabs">{nav.slice(0, 4).map(([v, l, I]) => <button key={v} aria-current={active === v ? 'page' : undefined} onClick={() => go(v)}><I /><span>{v === 'entry' ? L('الإدخال', 'Entry') : v === 'causes' ? L('الأسباب', 'Causes') : l}</span></button>)}
-      <button aria-current={['analytics', 'products', 'archive', 'settings'].includes(active) ? 'page' : undefined} onClick={() => openModal(<More />)}><Ellipsis /><span>{L('المزيد', 'More')}</span></button></nav>
+      <button aria-current={!nav.slice(0, 4).some(n => n[0] === active) ? 'page' : undefined} onClick={() => openModal(<More />)}><Ellipsis /><span>{L('المزيد', 'More')}</span></button></nav>
     <Modals />
   </div>;
 }

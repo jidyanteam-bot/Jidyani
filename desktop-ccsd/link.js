@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 
 const PORT = 47800, MAX = 64 * 1024 * 1024, DAY = 864e5;
-const COLS = ['days', 'months', 'products', 'config', 'users'], ADMIN_ONLY = new Set(['products', 'config', 'users']);
+const COLS = ['days', 'months', 'products', 'config', 'users', 'quality'], ADMIN_ONLY = new Set(['products', 'config', 'users']);
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const hashPw = (pw, salt) => { let h = sha(`${salt}:${pw}`); for (let i = 0; i < 3000; i++) h = sha(h + salt); return h; }; // same format as the app's accounts
 const fail = (code) => Object.assign(new Error(code), { code });

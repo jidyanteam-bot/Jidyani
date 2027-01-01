@@ -12,7 +12,7 @@ export type Bone = 'people' | 'method' | 'system' | 'material' | 'measure' | 'en
 export type Kind = 'count' | 'neg' | 'ret' | 'book' | 'flow';
 /** known: taken from the figures. Otherwise it is the usual reason behind this pattern, to be confirmed by a person. */
 export interface Why { q: string; a: string; known: boolean }
-export interface Cause { id: string; bone: Bone; title: string; p: number; proven: boolean; whys: Why[]; fix?: Change[]; fixText?: string; act: string; prevent: string }
+export interface Cause { id: string; bone: Bone; title: string; p: number; proven: boolean; /** a second, independent figure says the same */ sure?: boolean; whys: Why[]; fix?: Change[]; fixText?: string; act: string; prevent: string }
 export interface Problem { id: string; kind: Kind; p: Product; date: string; size: number; title: string; causes: Cause[]; rpn: { s: number; o: number; d: number; v: number }; repeats: number }
 
 export const BONES = (): Record<Bone, string> => ({ people: L('الأفراد', 'People'), method: L('طريقة العمل', 'Method'), system: L('النظام', 'System'), material: L('البضاعة', 'Material'), measure: L('القياس والعد', 'Measurement'), env: L('بيئة العمل', 'Environment') });
@@ -37,6 +37,10 @@ export function slips(v: number): Slip[] {
   return [...out.values()];
 }
 
+/** How often people kept this kind of correction (Beta prior worth four kept corrections). */
+let learn: Record<string, { ok: number; no: number }> = {};
+export const setLearning = (l: typeof learn) => { learn = l; };
+export const trust = (k: string) => { const l = learn[k]; return l ? (l.ok + 4) / (l.ok + l.no + 4) : 1; };
 const get = (r: Row | undefined, f: string) => (Array.isArray(r?.[f]) ? sumArr(r![f]) : N(r?.[f]));
 type Ctx = { days: Map<string, Day>; date: string; products: Product[] };
 
@@ -75,7 +79,7 @@ function doubled(c: Ctx, code: string, row: Row, left: (r: Row) => number | null
     a.forEach((v, i) => {
       const j = a.findIndex(x => !blank(x) && x === v); if (blank(v) || !v || j === i) return;
       if (left({ ...row, [f]: a.map((x, k) => (k === i ? null : x)) }) !== 0) return;
-      out.push({ id: `dup:${f}${i}`, bone: 'method', proven: true, p: .88, title: L(`رحلة مسجلة مرتين في ${FIELD(f)}`, `A trip recorded twice in ${FIELD(f)}`),
+      out.push({ id: `dup:${f}${i}`, bone: 'method', proven: true, sure: Math.abs(N(v)) >= 20, p: .88, title: L(`رحلة مسجلة مرتين في ${FIELD(f)}`, `A trip recorded twice in ${FIELD(f)}`),
         whys: chain([L('ما المشكلة؟', 'What is wrong?'), symptom, true], [W.why(), L(`الرحلتان ${j + 1} و${i + 1} بالكمية نفسها ${q(v)}، والفرق يساوي إحداهما`, `Trips ${j + 1} and ${i + 1} both have ${q(v)}, and the difference equals one of them`), true], [W.why(), L('سُجل سند التحميل نفسه مرتين', 'The same loading slip was entered twice')], [W.why(), L('لا يُعلَّم السند بعد إدخاله', 'Slips are not marked once entered')], [W.why(), L('لا يوجد رقم سند مرتبط بكل رحلة', 'No slip number is tied to each trip')]),
         fix: [{ date: c.date, code, f, i, old: v, val: null }], fixText: L(`حذف الرحلة ${i + 1} من ${FIELD(f)} (${q(v)})`, `Remove trip ${i + 1} of ${FIELD(f)} (${q(v)})`), act: L('تأكد من سندات التحميل ثم احذف المكرر', 'Check the loading slips, then remove the duplicate'), prevent: L('ختم كل سند عند إدخاله', 'Stamp every slip when it is entered') });
     });
@@ -131,6 +135,7 @@ export function problemsOf(c: Ctx): Problem[] {
   const prevDay = c.days.get(addDays(c.date, -1)), { rows } = calcDay(day), out: Problem[] = [];
   const H = (p: Product) => { const r = day!.data[p.code]; return r && !blank(r.po) && !blank(r.bo) ? calcSku(r).H : null; };
   const push = (kind: Kind, p: Product, size: number, title: string, causes: Cause[], o: number, detect: number) => {
+    for (const x of causes) if (x.proven) x.p = Math.min(.99, x.p * trust(x.id.split(':')[0]));
     const seen = new Set<string>(), list = causes.filter(x => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => b.p - a.p);
     // several exact explanations at once cannot all be right: each becomes less certain
     const top = list[0]?.p ?? 0, n = list.filter(x => x.proven && x.p > top * .6).length; if (n > 1) for (const x of list) if (x.proven) x.p = x.p / (1 + (n - 1) * .35);
@@ -139,13 +144,15 @@ export function problemsOf(c: Ctx): Problem[] {
   };
   for (const { p, r, c: k } of rows) {
     const y = prevDay?.data[p.code], yk = y && calcSku(y);
+    /** A shortage of this size could be real even if it looks like a typing slip, so it is never corrected without asking. */
+    const real = () => { let n = 0, s = 0; for (let i = 1; i <= 21; i++) { const k = c.days.get(addDays(c.date, -i))?.data[p.code]; if (k && !blank(k.po) && !blank(k.bo) && N(k.po) !== N(k.bo)) { n++; s += Math.abs(N(k.po) - N(k.bo)); } } return Math.max(100, Math.abs(N(y?.bo)) * .08, n ? s / n * 4 : 0); };
     // 1. counted stock does not match the SAP book
     const h = H(p);
     if (h) {
       const sym = L(`الجرد الفعلي ${h > 0 ? 'يزيد' : 'ينقص'} عن SAP بمقدار ${q(Math.abs(h))}`, `The count is ${q(Math.abs(h))} ${h > 0 ? 'above' : 'below'} SAP`), hist = streak(c, p.code), same = hist.filter(x => x && Math.sign(x) === Math.sign(h)).length, causes: Cause[] = [];
       const left = (x: Row) => N(x.po) - N(x.bo);
       causes.push(...typing(c, p.code, r, ['po', 'bo'], left, sym).map(x => {                      // a slip must also agree with yesterday's closing when that is known
-        const f = x.fix![0], ref = f.f === 'po' ? yk?.P : yk?.O; return ref == null || !yk || !dayHas(prevDay) ? x : { ...x, p: N(f.val) === ref ? Math.min(.98, x.p + .08) : N(f.old) === ref ? x.p * .3 : x.p };
+        const f = x.fix![0], ref = f.f === 'po' ? yk?.P : yk?.O; return ref == null || !yk || !dayHas(prevDay) || blank(y?.[f.f]) ? x : { ...x, sure: N(f.val) === ref && Math.abs(N(f.old) - ref) > real(), p: N(f.val) === ref ? Math.min(.98, x.p + .08) : N(f.old) === ref ? x.p * .3 : x.p };
       }));
       causes.push(...misplaced(c, p, h, 'po', H, sym, true));
       if (y && yk && !blank(r.bo) && N(r.bo) !== yk.O && N(r.po) === yk.P) causes.push(...unposted(y, N(r.bo) - yk.O, sym));
@@ -161,7 +168,7 @@ export function problemsOf(c: Ctx): Problem[] {
     if (k.P < 0 && !(h && Math.abs(h) >= Math.abs(k.P))) {
       const sym = L(`الرصيد الفعلي الختامي ${q(k.P)} تحت الصفر`, `Closing physical stock is ${q(k.P)}, below zero`), causes: Cause[] = [];
       if (blank(r.po) && yk && dayHas(prevDay) && !blank(y!.po)) {
-        const val = blank(y!.np) ? yk.P : N(y!.np); if (val + k.P >= 0) causes.push({ id: 'open', bone: 'method', proven: true, p: .95, title: L('لم يُسجل جرد الافتتاح', 'The opening count is missing'),
+        const val = blank(y!.np) ? yk.P : N(y!.np); if (val + k.P >= 0) causes.push({ id: 'open', bone: 'method', proven: true, sure: !blank(r.bo) && N(r.bo) === yk.O, p: .95, title: L('لم يُسجل جرد الافتتاح', 'The opening count is missing'),
           whys: chain([L('ما المشكلة؟', 'What is wrong?'), sym, true], [W.why(), L('خانة الجرد الفعلي فارغة، فحُسب الافتتاح صفراً', 'The opening count is empty, so it was taken as zero'), true], [W.why(), L(`إقفال الأمس كان ${q(val)} ولم يُرحّل لليوم`, `Yesterday closed at ${q(val)} and was not carried over`), true], [W.why(), L('بدأ إدخال الصرف قبل الافتتاح', 'Issues were entered before the opening')], [W.why(), L('لا يوجد ترتيب ثابت لخطوات اليوم', 'The day has no fixed order of steps')]),
           fix: [{ date: c.date, code: p.code, f: 'po', old: null, val }], fixText: L(`ترحيل إقفال الأمس ${q(val)} كافتتاح`, `Carry yesterday's closing ${q(val)} into opening`), act: L('رحّل الإقفال ثم جرد الصنف للتأكد', 'Carry it over, then count to confirm'), prevent: L('ابدأ كل يوم بترحيل إقفال الأمس', "Start each day by carrying yesterday's closing") });
       }
@@ -176,7 +183,7 @@ export function problemsOf(c: Ctx): Problem[] {
       const gap = (z: Row) => { const e = calcSku(z); return [e.vPhys, e.vMorn, e.vNight, e.vFs].reduce((a: number, x) => a + Math.abs(N(x)), 0); }, causes: Cause[] = typing(c, p.code, r, ['rg', 'rd', 'rp', 'rm', 'rn', 'rf'], gap, sym);
       if (N(r.rd) && N(r.rg) && f !== 'rp' && v === N(r.rd)) causes.push({ id: 'dmg', bone: 'measure', proven: true, p: .85, title: L('العد شمل التالف مع الجيد', 'The count included damaged goods'), whys: chain([L('ما المشكلة؟', 'What is wrong?'), sym, true], [W.why(), L(`الفرق يساوي التالف بالضبط (${q(r.rd)})`, `The difference equals the damage exactly (${q(r.rd)})`), true], [W.why(), L('عُدّ المرتجع قبل فصل التالف', 'Returns were counted before the damage was separated')], [W.why(), L('لا يوجد مكان منفصل للتالف', 'There is no separate place for damage')]), fix: [{ date: c.date, code: p.code, f, old: (r[f] ?? null) as Num, val: N(r[f]) - v! }], fixText: L(`${FIELD(f)} بدون التالف: ${q(N(r[f]) - v!)}`, `${FIELD(f)} without damage: ${q(N(r[f]) - v!)}`), act: L('افصل التالف ثم أعد العد', 'Separate the damage, then count again'), prevent: L('افصل التالف عند باب الاستلام', 'Separate damage at the receiving door') });
       if (N(r.rd) && f === 'rp' && v === -N(r.rd)) causes.push({ id: 'dmg2', bone: 'measure', proven: true, p: .85, title: L('العد لم يشمل التالف', 'The count left out the damage'), whys: chain([L('ما المشكلة؟', 'What is wrong?'), sym, true], [W.why(), L(`النقص يساوي التالف بالضبط (${q(r.rd)})`, `The shortage equals the damage exactly (${q(r.rd)})`), true], [W.why(), L('عُدّ الجيد فقط', 'Only good returns were counted')], [W.why(), L('تعريف «الفعلي» غير واضح للعاد', 'The counter was not told that “physical” includes damage')]), fix: [{ date: c.date, code: p.code, f: 'rp', old: r.rp as Num, val: N(r.rp) + N(r.rd) }], fixText: L(`إضافة التالف إلى الفعلي: ${q(N(r.rp) + N(r.rd))}`, `Add the damage to physical: ${q(N(r.rp) + N(r.rd))}`), act: L('تأكد أن التالف موجود فعلاً', 'Confirm the damaged goods are there'), prevent: L('اكتب «الفعلي = جيد + تالف» على نموذج العد', 'Print “physical = good + damage” on the count form') });
-      if (rv.length > 1 && rv.every(x => x[1] === v)) causes.push({ id: 'gp', bone: 'people', proven: true, p: .8, title: L('GatePass هو الخاطئ: كل العدّات متفقة', 'The GatePass is wrong: all counts agree'), whys: chain([L('ما المشكلة؟', 'What is wrong?'), sym, true], [W.why(), L(`${rv.length} مصادر متفقة وتختلف كلها عن GatePass بالرقم نفسه`, `${rv.length} sources agree and all differ from the GatePass by the same amount`), true], [W.why(), L('كُتب GatePass من تقدير السائق لا من عدّ', 'The GatePass was written from the driver’s estimate, not a count')], [W.why(), L('لا يُعد المرتجع عند البوابة', 'Returns are not counted at the gate')]), fix: [{ date: c.date, code: p.code, f: 'rg', old: (r.rg ?? null) as Num, val: N(r.rg) + v! }], fixText: L(`GatePass الجيد: ${q(r.rg)} ← ${q(N(r.rg) + v!)}`, `GatePass good: ${q(r.rg)} → ${q(N(r.rg) + v!)}`), act: L('صحّح السند مع البوابة', 'Correct the slip with the gate'), prevent: L('عدّ مشترك عند البوابة وتوقيع السائق', 'Count together at the gate and have the driver sign') });
+      if (rv.length > 1 && rv.every(x => x[1] === v)) causes.push({ id: 'gp', bone: 'people', proven: true, sure: rv.length > 2, p: rv.length > 2 ? .92 : .8, title: L('GatePass هو الخاطئ: كل العدّات متفقة', 'The GatePass is wrong: all counts agree'), whys: chain([L('ما المشكلة؟', 'What is wrong?'), sym, true], [W.why(), L(`${rv.length} مصادر متفقة وتختلف كلها عن GatePass بالرقم نفسه`, `${rv.length} sources agree and all differ from the GatePass by the same amount`), true], [W.why(), L('كُتب GatePass من تقدير السائق لا من عدّ', 'The GatePass was written from the driver’s estimate, not a count')], [W.why(), L('لا يُعد المرتجع عند البوابة', 'Returns are not counted at the gate')]), fix: [{ date: c.date, code: p.code, f: 'rg', old: (r.rg ?? null) as Num, val: N(r.rg) + v! }], fixText: L(`GatePass الجيد: ${q(r.rg)} ← ${q(N(r.rg) + v!)}`, `GatePass good: ${q(r.rg)} → ${q(N(r.rg) + v!)}`), act: L('صحّح السند مع البوابة', 'Correct the slip with the gate'), prevent: L('عدّ مشترك عند البوابة وتوقيع السائق', 'Count together at the gate and have the driver sign') });
       push('ret', p, v!, L(`فرق مرتجع ${q(v)}`, `Return variance ${q(v)}`), [...causes, ...usual('ret', v!, sym)], 0, 5);
     }
     // 4. today's opening does not continue from yesterday's closing
@@ -210,8 +217,8 @@ export function pareto(days: Map<string, Day>, products: Product[], to: string, 
 const TYPES = (): Record<string, string> => ({ slip: L('أخطاء كتابة', 'Typing slips'), dup: L('تسجيل مكرر', 'Recorded twice'), line: L('كمية على صنف آخر', 'Wrong SKU'), post: L('حركات لم تُرحّل في SAP', 'Not posted in SAP'), chronic: L('خلل متكرر في العملية', 'Repeating process fault'), open: L('سبب لم يُثبت بعد', 'Cause not proven yet'), dmg: L('التالف في العد', 'Damage in the count'), dmg2: L('التالف في العد', 'Damage in the count'), gp: L('GatePass خاطئ', 'Wrong GatePass') });
 /** Several explanations fit the figures equally well, so only the paper can decide between them. */
 export const rivals = (x: Problem) => x.causes.filter(c => c.proven && c.p > x.causes[0].p * .6).length > 1;
-/** Sure enough to correct without asking: one exact explanation, far ahead of every other. */
-export const certain = (x: Problem) => { const [a, b] = x.causes; return !!a?.fix && a.proven && a.p >= .85 && (!b?.proven || b.p < a.p * .6); };
+/** Sure enough to correct without asking: explains all of it, a second independent figure agrees, and nothing else comes close. */
+export const certain = (x: Problem) => { const [a, b] = x.causes; return !!a?.fix && a.proven && !!a.sure && a.p >= .85 && (!b?.proven || b.p < a.p * .6); };
 /** What was tried on the figures and did not fit. */
 export function tested(x: Problem): { bone: Bone; title: string }[] {
   const has = (k: string) => x.causes.some(c => c.id.split(':')[0] === k), t: [string, Bone, string][] = [['slip', 'people', L('خطأ كتابة', 'Typing slip')]];

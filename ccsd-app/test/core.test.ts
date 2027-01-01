@@ -17,6 +17,7 @@ const day = (date = '2026-12-01'): Day => ({ date, data: { ...Object.fromEntries
 
 beforeAll(() => { setContext(DEF_CFG, products); (old as any).S.products = products; });
 
+const plain = (d: any) => { const { s, ...x } = daySummary(d); expect(s!.gi).toBe(x.gi); return x; };   // s: section totals, new in v3.2
 describe('engine equals v1', () => {
   it('every SKU figure on 2000 random rows', () => {
     for (let i = 0; i < 2000; i++) { const r = row() as any; expect(calcSku(r)).toEqual((old as any).calcSku(r)); }
@@ -26,10 +27,10 @@ describe('engine equals v1', () => {
       const d = day(), a = calcDay(d).t as any, b = (old as any).calcDay(d).t;
       for (const k of Object.keys(b)) if (!['ret', 'neg', 'oos'].includes(k)) expect(a[k], k).toEqual(b[k]);
       expect(a.neg.length).toBe(b.neg.length); expect(a.returns.length).toBe(b.ret.length);
-      expect(daySummary(d)).toEqual((old as any).daySummary(d)); const v = (z: any) => [...z.full, ...z.empty].map((x: any) => x.v); expect(v(calcG5(d))).toEqual(v((old as any).calcG5(d)));
+      expect(plain(d)).toEqual((old as any).daySummary(d)); const v = (z: any) => [...z.full, ...z.empty].map((x: any) => x.v); expect(v(calcG5(d))).toEqual(v((old as any).calcG5(d)));
     }
   });
-  it('the real workbook days', () => { for (const d of Object.values(seed.days) as any[]) expect(daySummary(d)).toEqual((old as any).daySummary(d)); });
+  it('the real workbook days', () => { for (const d of Object.values(seed.days) as any[]) expect(plain(d)).toEqual((old as any).daySummary(d)); });
 });
 
 it('password hashes are identical to v1', () => {

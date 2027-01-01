@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, CircleCheck, CircleHelp, Microscope, RefreshCw, ShieldCheck, TriangleAlert, Wand2, Wrench } from 'lucide-react';
-import { S, edit, go, isAdmin, log, toast, undo, useApp } from '../core/store';
+import { S, edit, go, isAdmin, log, teach, toast, undo, useApp } from '../core/store';
 import { activeProducts, dayHas } from '../core/calc';
 import { BONES, certain, pareto, problemsOf, rivals, tested, type Bone, type Cause, type Problem } from '../core/rca';
 import { H, autoOn, healthNames, inspect, setAuto } from '../core/health';
@@ -8,7 +8,7 @@ import { L } from '../core/i18n';
 import { fmt, pct, tstr } from '../core/util';
 import { Bars, Btn, Card, Empty, Seg, Tag, cx } from '../ui/kit';
 
-const apply = (x: Problem, c: Cause) => { if (!edit(c.fix!)) return; void log(L('تصحيح سبب جذري', 'Root cause corrected'), `${x.p.name}: ${c.fixText}`); toast(L(`طُبّق: ${c.fixText}`, `Applied: ${c.fixText}`), [[L('تراجع', 'Undo'), () => void undo()]]); };
+const apply = (x: Problem, c: Cause) => { if (!edit(c.fix!)) return; void log(L('تصحيح سبب جذري', 'Root cause corrected'), `${x.p.name}: ${c.fixText}`); const k = c.id.split(':')[0]; void teach(k, true); toast(L(`طُبّق: ${c.fixText}`, `Applied: ${c.fixText}`), [[L('تراجع', 'Undo'), () => void undo().then(() => teach(k, false))]]); };
 const level = (x: Problem): ['bad' | 'warn' | 'mut', string] => (x.rpn.v >= 120 ? ['bad', L('أولوية عالية', 'High priority')] : x.rpn.v >= 50 ? ['warn', L('أولوية متوسطة', 'Medium')] : ['mut', L('أولوية منخفضة', 'Low')]);
 
 /** Bones of the fish: what was proven, what is still possible, and what was tested and ruled out. */
@@ -57,6 +57,6 @@ function Technical() {
     <p className={cx('note', bad ? 'bad' : 'ok')}>{bad ? L(`${bad} مشكلة لم تُحل بعد`, `${bad} problems not solved yet`) : H.last ? L(`كل الفحوص سليمة، آخر فحص ${tstr(H.last)}`, `All checks passed, last at ${tstr(H.last)}`) : L('يبدأ الفحص الأول بعد ثوانٍ', 'The first check starts in seconds')}</p>
     <div className="tagrow checks">{names.map(n => <Tag key={n.id} tone={n.ok === false ? 'bad' : n.ok ? 'ok' : 'mut'}>{n.name}</Tag>)}</div>
     <p className="mut">{L('يفحص التطبيق نفسه كل 3 دقائق وبعد أي خطأ، ويصلح ما يجده ثم يعيد الفحص للتأكد.', 'The app checks itself every 3 minutes and after any error, repairs what it finds, then checks again.')}</p>
-    {isAdmin() && <label className="chk"><input type="checkbox" checked={auto} onChange={e => { setAuto(e.target.checked); setA(e.target.checked); }} /><span>{L('تصحيح أرقام اليوم تلقائياً عندما يكون السبب مؤكداً', "Correct today's figures by itself when the cause is certain")}<br /><small>{L('متوقف في البداية لأنه يغيّر أرقام جرد. كل تصحيح يُسجل ويمكن التراجع عنه.', 'Off at first because it changes counted figures. Each correction is logged and can be undone.')}</small></span></label>}</Card>
+    {isAdmin() && <label className="chk"><input type="checkbox" checked={auto} onChange={e => { setAuto(e.target.checked); setA(e.target.checked); }} /><span>{L('تصحيح أرقام اليوم تلقائياً عندما يكون السبب مؤكداً', "Correct today's figures by itself when the cause is certain")}<br /><small>{L('يُصحح فقط ما يفسر الفرق كاملاً ويؤكده رقم مستقل ثانٍ ولا منافس له. كل تصحيح يُسجل، وإن تراجعت عنه يتعلم التطبيق ولا يكرره.', 'Only when the cause explains the whole difference, a second independent figure confirms it, and nothing else fits. Each correction is logged; if you undo one, the app learns and does not repeat it.')}</small></span></label>}</Card>
     <Card className="c6" title={L('ما أصلحه التطبيق', 'What the app repaired')} icon={Wrench}>{H.list.length ? <ul className="heal">{H.list.slice(0, 12).map(f => <li key={f.at + f.id}><details><summary>{f.ok ? <CircleCheck className="ok" /> : <TriangleAlert className="bad" />}<span className="grow"><b>{f.title}</b><small>{f.done}، {tstr(f.at)}{f.n > 1 ? L(`، تكرر ${f.n} مرات`, `, ${f.n} times`) : ''}</small></span><ArrowDown /></summary><ol className="whys">{f.why.map((w, i) => <li key={i} className={cx('known', i === f.why.length - 1 && 'root')}><small>{L('لماذا', 'Why')} {i + 1}</small><b>{w}</b></li>)}</ol></details></li>)}</ul> : <p className="mut pad">{L('لم تظهر أي مشكلة تقنية حتى الآن.', 'No technical problem so far.')}</p>}</Card></>;
 }

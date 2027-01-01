@@ -48,13 +48,13 @@ export type Calc = ReturnType<typeof compute>;
 
 const EMPTY: Row = {};
 let rowCache = new WeakMap<Row, Calc>();
-let dayCache = new WeakMap<Day, DayCalc>();
+let dayCache = new WeakMap<Day, DayCalc>(), sumCache = new WeakMap<Day, Record<string, number>>();
 let ctx = { cfg: DEF_CFG, products: [] as Product[] };
 
 /** Called whenever thresholds or the product list change; drops cached results. */
 export function setContext(cfg: Cfg, products: Product[]) {
   ctx = { cfg, products: products.filter(p => p.active).sort((a, b) => a.order - b.order) };
-  rowCache = new WeakMap(); dayCache = new WeakMap();
+  rowCache = new WeakMap(); dayCache = new WeakMap(); sumCache = new WeakMap();
 }
 export const activeProducts = () => ctx.products;
 
@@ -121,10 +121,23 @@ export function calcG5(day?: Day | null) {
   };
 }
 
+/** Totals of every section for one day. Months and years are sums of these, so every report agrees with the days. */
+export function measures(day: Day): Record<string, number> { let m = sumCache.get(day); if (!m) sumCache.set(day, m = total(day)); return m; }
+function total(day: Day): Record<string, number> {
+  const { rows, t } = calcDay(day), z = calcG5(day), n = (f: (x: RowX) => boolean) => rows.filter(f).length, sum = (f: (x: RowX) => number) => rows.reduce((a, x) => a + f(x), 0);
+  const trips = (f: string) => sum(x => (Array.isArray(x.r[f]) ? (x.r[f] as Num[]).filter(v => N(v) !== 0).length : 0)), cmp = ['vPhys', 'vFs', 'vMorn', 'vNight'] as const, g5 = [...z.full, ...z.empty].filter(x => x.v != null);
+  return {
+    act: t.active, fil: t.filled, cnt: t.cntMatched + t.cntVar, mat: t.cntMatched, absH: sum(x => Math.abs(x.c.H)), H: t.H, bo: t.F, po: t.G, P: t.P, O: t.O, neg: t.neg.length, oos: t.rep.stockout,
+    ndH: t.ndH, ndS: t.ndS, ndC: t.ndC, iH: t.iH, iS: t.iS, iC: t.iC, lkd: t.lkdT, kd: t.kdT, dpt: t.dpT, lkdN: trips('lkd'), kdN: trips('kd'), dptN: trips('dpt'), ilo: t.ilo, I: t.I, gi: t.gi,
+    rg: t.rg, rd: t.rd, J: t.J, rp: t.rp, rf: t.rf, rm: t.rm, rn: t.rn, retN: t.returns.length, retC: sum(x => cmp.filter(k => x.c[k] != null).length), retB: sum(x => cmp.filter(k => x.c[k]).length), absR: sum(x => x.c.retAbs),
+    grn: t.M, grnN: n(x => x.c.M !== 0), dep: t.N, depN: n(x => x.c.N !== 0), recC: n(x => x.c.bookVar != null) + n(x => x.c.physVar != null), recB: n(x => !!x.c.bookVar) + n(x => !!x.c.physVar), absB: sum(x => Math.abs(N(x.c.bookVar)) + Math.abs(N(x.c.physVar))),
+    g5F: N(z.full[2].p), g5E: N(z.empty[2].p), g5S: N(z.full[0].p), g5ES: N(z.empty[0].p), g5C: g5.length, g5B: g5.filter(x => x.v !== 0).length, absG: g5.reduce((a, x) => a + Math.abs(x.v!), 0),
+  };
+}
 export function daySummary(day: Day): DaySum {
   const { rows, t } = calcDay(day);
   return {
-    gi: t.D + t.E, wave: t.D, load: t.I, ret: t.J, dmg: t.K, grn: t.M, dep: t.N, P: t.P, O: t.O, neg: t.neg.length,
+    gi: t.D + t.E, wave: t.D, load: t.I, ret: t.J, dmg: t.K, grn: t.M, dep: t.N, P: t.P, O: t.O, neg: t.neg.length, s: measures(day),
     sku: Object.fromEntries(rows.map(x => [x.p.code, { gi: x.c.D + x.c.E, ret: x.c.J, dmg: x.c.K, grn: x.c.M, P: x.c.P }])),
   };
 }
