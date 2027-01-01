@@ -49,8 +49,14 @@ jobs:
           mkdir -p "$SHOTS" old
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --no-save --no-audit --no-fund playwright@1.63.0
           gh release download ccsd-win-v1.1.1 -R "$GITHUB_REPOSITORY" -p CocaCola-SD-Setup.exe -D old
-          ./old/CocaCola-SD-Setup.exe //S
-          EXE="$(find "$LOCALAPPDATA/Programs" -name 'CocaCola SD.exe' | head -1)"
+          # The old installer sometimes crashes when run silently. It is only preparation, so one more try is fine;
+          # what counts is that v1.1.1 is installed. The new installer is checked strictly inside smoke.mjs.
+          for try in 1 2; do
+            powershell -NoProfile -Command "(Start-Process -Wait -PassThru old/CocaCola-SD-Setup.exe /S).ExitCode" || true
+            EXE="$(find "$LOCALAPPDATA/Programs" -name 'CocaCola SD.exe' 2>/dev/null | head -1 || true)"
+            [ -n "$EXE" ] && break
+          done
+          [ -n "$EXE" ] || { echo "v1.1.1 could not be installed"; exit 1; }
           echo "installed: $EXE"
           OLD_ELECTRON="$EXE" APP_EXE="$EXE" SETUP="$PWD/dist/CocaCola-SD-Setup.exe" node test/smoke.mjs
           node --test test/link.test.js

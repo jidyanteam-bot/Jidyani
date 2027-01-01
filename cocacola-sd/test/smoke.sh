@@ -33,7 +33,10 @@ for _ in $(seq 20); do grep -q '^CODE ' "$OUT/hub.log" && break; sleep 0.5; done
 CODE=$(sed -n 's/^CODE //p' "$OUT/hub.log")
 adb shell pm clear $PKG; adb shell am start -W -n $PKG/com.ccsd.stock.MainActivity
 tap 'text="(ربط بالكمبيوتر أو بالسيرفر|Link to the PC or the server)"'
-tap 'class="android.widget.EditText"' 1; say "'$CODE'"; adb shell input keyevent 4; sleep 1; shot 6-link
+tap 'class="android.widget.EditText"' 1; for ((i = 0; i < ${#CODE}; i += 30)); do say "'${CODE:i:30}'"; sleep 1; done   # a long text typed at once loses its end
+ok=; for _ in $(seq 15); do ui | grep -qF "$CODE" && { ok=1; break; }; sleep 1; done
+[ -n "$ok" ] || { shot fail; echo "the code was not typed completely"; exit 1; }
+adb shell input keyevent 4; sleep 1; shot 6-link
 tap 'text="(ربط الجهاز|Connect device)"'; sleep 2
 tap 'class="android.widget.EditText"' 1; say boss; tap 'class="android.widget.EditText"' 2; say pass1234; adb shell input keyevent 66
 ok=; for _ in $(seq 25); do ui > "$OUT/link.xml"; if grep -q '5,\?005' "$OUT/link.xml"; then ok=1; break; fi; sleep 1; done; shot 7-linked
