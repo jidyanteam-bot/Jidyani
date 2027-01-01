@@ -12,13 +12,13 @@ import { N } from './util';
 import type { Close, Row } from './types';
 
 type Cell = Table['rows'][number][number];
-type Get = (k: Calc, r: Row) => number | null;
+export type Get = (k: Calc, r: Row) => number | null;
 const nth = (p: Period) => (p.span === 'month' ? L('الشهر', 'the month') : L('السنة', 'the year')), sumK = (ds: DayM[], k: string) => ds.reduce((a, d) => a + N(d.m[k]), 0);
 /** A day without details still has the totals of each SKU for these. */
-type Old = 'gi' | 'ret' | 'dmg' | 'grn';
+export type Old = 'gi' | 'ret' | 'dmg' | 'grn';
 /** One figure of one SKU over some days; null when none of them recorded the SKU. */
-function skuSum(ds: DayM[], code: string, get: Get, old?: Old, last = false) {
-  let v: number | null = null; for (const { date } of ds) { const r = S.days.get(date), x = r ? (r.data[code] ? get(calcSku(r.data[code]), r.data[code]) : null) : old ? S.months.get(date.slice(0, 7))?.daily[date]?.sku?.[code]?.[old] ?? null : null; if (x != null) v = last ? x : (v ?? 0) + x; } return v;
+export function skuSum(ds: DayM[], code: string, get: Get, old?: Old, last: boolean | 'first' = false) {
+  let v: number | null = null; for (const { date } of ds) { const r = S.days.get(date), x = r ? (r.data[code] ? get(calcSku(r.data[code]), r.data[code]) : null) : old ? S.months.get(date.slice(0, 7))?.daily[date]?.sku?.[code]?.[old] ?? null : null; if (x != null) v = last === 'first' ? v ?? x : last ? x : (v ?? 0) + x; } return v;
 }
 const mainCol = (sec?: Section) => (sec ? sec.sku.find(x => x.l === L('الإجمالي', 'Total')) ?? (sec.id === 'stock' ? sec.sku[sec.sku.length - 1] : sec.sku.find(x => !x.v && !x.last)) : undefined);
 
@@ -42,8 +42,8 @@ function totals(p: Period, sec?: Section): Table[] {
 
 /* ---------- 2. details ---------- */
 /** SKU by day in a month, SKU by month in a year. */
-function matrix(p: Period, title: string, name: string, get: Get, old?: Old, last = false): Table {
-  const st = steps(p), ds = daysIn(p), rows = activeProducts().map(x => { const v = st.map(s => skuSum(s.ds, x.code, get, old, last)); return [x.name, ...v, ...(last ? [] : [v.reduce((a: number, y) => a + N(y), 0)])] as Cell[]; }).filter(r => r.slice(1).some(v => N(v as number) !== 0));
+export function matrix(p: Period, title: string, name: string, get: Get, old?: Old, last: boolean | 'first' = false, prods = activeProducts()): Table {
+  const st = steps(p), ds = daysIn(p), rows = prods.map(x => { const v = st.map(s => skuSum(s.ds, x.code, get, old, last)); return [x.name, ...v, ...(last ? [] : [v.reduce((a: number, y) => a + N(y), 0)])] as Cell[]; }).filter(r => r.slice(1).some(v => N(v as number) !== 0));
   return { name, title, sub: periodLine(p, ds), cols: [c(L('الصنف', 'SKU'), 'text', 24), ...st.map(s => c(p.span === 'year' ? s.k : String(+s.k.slice(8)), 'num', p.span === 'year' ? 11 : 8)), ...(last ? [] : [c(L('الإجمالي', 'Total'))])], rows, total: [L('الإجمالي', 'Total'), ...sumOf(rows, st.length + (last ? 1 : 2))] };
 }
 function details(p: Period, sec?: Section): Table[] {

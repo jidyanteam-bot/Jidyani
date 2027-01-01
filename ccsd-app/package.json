@@ -1,7 +1,7 @@
 {
   "name": "ccsd-app",
   "private": true,
-  "version": "3.6.0",
+  "version": "3.7.0",
   "type": "module",
   "description": "CocaCola SD — shared web app for the Windows and Android builds",
   "scripts": {

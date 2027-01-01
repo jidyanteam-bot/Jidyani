@@ -221,7 +221,7 @@ textarea{resize:vertical;font-size:13px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* PDF reports */
-.settings form>.field+.btn{margin-top:12px}.rlogo{height:64px;background:#fff;padding:8px;border-radius:8px;max-width:200px;object-fit:contain}#print{display:none}
+.items{display:grid;gap:12px;margin-bottom:8px}.items>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:baseline}.items b{font-weight:600}.items>div>div{display:flex;flex-wrap:wrap;gap:6px}.items button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink2)}.items button svg{width:15px;height:15px}.items [aria-pressed=true]{border-color:var(--red);background:var(--redS);color:var(--ink);font-weight:600}@media(max-width:700px){.items>div{grid-template-columns:minmax(0,1fr)}}.settings form>.field+.btn{margin-top:12px}.rlogo{height:64px;background:#fff;padding:8px;border-radius:8px;max-width:200px;object-fit:contain}#print{display:none}
 @media print{
   @page{size:A4 landscape;margin:11mm}
   html,body{background:#fff;color:#111}body>*:not(#print){display:none!important}#print{display:block}

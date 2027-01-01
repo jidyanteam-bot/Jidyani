@@ -61,3 +61,7 @@ node test/phone.mjs # شاشات الصوت والكاميرا والباركو�
 ## Report heading and signatures (3.6)
 
 `core/letterhead.ts`: every PDF and every Excel sheet carries the company logo (black, no background), the preparer's name, and signature boxes for the data analyst, the supervisor and the warehouse manager; CSV carries the names. Settings > Report heading sets the preparer (per device and user), and, for the admin, the logo and the names of the signatories (synced).
+
+## Custom report (3.7)
+
+`core/custom.ts`: Reports > Custom report takes any choice of items (GRN, returns, damage, channels, loads, balances, 5 Gallon), for a day, a month or a year, as totals, in detail or both, for all SKUs, one group or one SKU. Balances take the first or last day, everything else is summed. The choice is remembered on the device.

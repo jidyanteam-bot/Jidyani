@@ -84,9 +84,24 @@ describe('the monthly and yearly report in four parts', () => {
   });
 });
 
+it('a custom report covers only what was chosen, and agrees with the days', async () => {
+  const cu = await import('../src/core/custom'), ids = cu.ITEMS().flatMap(g => g.items.map(x => x.id)); expect(new Set(ids).size).toBe(ids.length);
+  for (const p of [{ span: 'day', arg: addDays(T, -2) }, { span: 'month', arg: addDays(T, -40).slice(0, 7) }, { span: 'year', arg: addDays(T, -40).slice(0, 4) }] as const) {
+    const ds = sec.daysIn(p), sum = (k: string) => ds.reduce((a, d) => a + d.m[k], 0), z = ds[ds.length - 1].m, a = ds[0].m, want: [string, number][] = [['GRN', sum('grn')], ['Return', sum('J')], ['Damage', sum('rd')], ['Issue', sum('gi')], ['Wave', sum('wave')], ['LKD', sum('lkd')], ['LKDLoads', sum('lkdN')], ['CloseBook', z.O], ['ClosePhys', z.P], ['OpenBook', a.bo], ['OpenPhys', a.po]];
+    for (const [id, v] of want) {
+      const both = cu.customReport(p, [id], 'both'), t = both[0], by = both.find(x => x.title === 'حسب الصنف')!, mx = both.find(x => /لكل صنف/.test(x.title)); expect(t.rows.length, id).toBe(1); expect(Number(t.rows[0][1]), `${id} ${p.span}`).toBeCloseTo(v); if (by) expect(Number(by.total![3])).toBeCloseTo(v); else expect(v).toBe(0);
+      const time = both.find(x => /مجاميع كل/.test(x.title)); expect(!!time).toBe(p.span !== 'day'); if (time) expect(Number(time.total![1])).toBeCloseTo(v); if (mx && !['CloseBook', 'ClosePhys', 'OpenBook', 'OpenPhys'].includes(id)) expect(Number(mx.total!.at(-1))).toBeCloseTo(v);
+      const cats = [...new Set(S.products.filter(x => x.active).map(x => x.cat))]; expect(cats.reduce((s, c) => s + Number(cu.customReport(p, [id], 'sum', 'g:' + c)[0].rows[0][1] ?? 0), 0)).toBeCloseTo(v);
+    }
+    const every = cu.customReport(p, ids, 'both'), txt = rep.toPrintHtml(every).replace(/src="data:[^"]*"/, ''); expect(txt).not.toMatch(/NaN|undefined|Infinity/); expect(every.some(t => t.name.startsWith('5 جالون'))).toBe(true); for (const t of every) for (const r of [...t.rows, ...(t.total ? [t.total] : [])]) expect(r.length, t.title).toBe(t.cols.length);
+    expect(cu.customReport(p, ['GRN'], 'sum').every(t => !/الصنف|لكل صنف/.test(t.title))).toBe(true); const one = cu.customReport(p, ['GRN', 'Return'], 'full', 's:CC07'); expect(one.length).toBeGreaterThan(0); expect(cu.customReport(p, [], 'both')).toEqual([]);
+  }
+  const p = { span: 'month', arg: addDays(T, -70).slice(0, 7) } as const, full = cu.customReport(p, ['GRN', 'Return'], 'both'), gone = [...S.days.values()].filter(d => d.date.startsWith(p.arg)); gone.forEach(d => S.days.delete(d.date)); expect(cu.customReport(p, ['GRN', 'Return'], 'both').map(t => [t.title, t.total])).toEqual(full.map(t => [t.title, t.total])); gone.forEach(d => S.days.set(d.date, d));
+});
+
 it('every report carries the logo, the preparer and three signatures', async () => {
   const lh = await import('../src/core/letterhead'), was = st.S.cfg, me = st.S.user; st.S.user = { username: 'x', name: 'سامر <b>', role: 'admin' }; st.S.cfg = { ...was, supervisor: 'علي & أحمد' };
-  const sets = [...(['day', 'month', 'year'] as const).flatMap(span => [...daily.PARTS, 'all' as const].map(k => per.report('company', { span, arg: span === 'day' ? T : span === 'month' ? T.slice(0, 7) : Y }, k))), per.allDepts({ span: 'day', arg: T }, 'sum'), dept.processReport({ span: 'day', arg: T }), dept.isoReport(), rep.returnsReport(T), rep.orderReport(T), rep.yearReport(), rep.monthReport(T.slice(0, 7))].filter(s => s.length), roles = ['محلل البيانات', 'المشرف', 'مدير المخازن'];
+  const sets = [...(['day', 'month', 'year'] as const).flatMap(span => [...daily.PARTS, 'all' as const].map(k => per.report('company', { span, arg: span === 'day' ? T : span === 'month' ? T.slice(0, 7) : Y }, k))), per.allDepts({ span: 'day', arg: T }, 'sum'), dept.processReport({ span: 'day', arg: T }), dept.isoReport(), (await import('../src/core/custom')).customReport({ span: 'month', arg: T.slice(0, 7) }, ['GRN', 'Return'], 'both'), rep.returnsReport(T), rep.orderReport(T), rep.yearReport(), rep.monthReport(T.slice(0, 7))].filter(s => s.length), roles = ['محلل البيانات', 'المشرف', 'مدير المخازن'];
   expect(sets.length).toBeGreaterThan(18); expect(lh.pngSize(lh.logo()).w).toBeGreaterThan(300);
   for (const s of sets) { const h = rep.toPrintHtml(s), csv = rep.toCsv(s); expect(h.match(/<img src="data:image\/png/g)!.length).toBe(1); expect(h).toContain('سامر &lt;b&gt;'); expect(h).toContain('علي &amp; أحمد'); for (const r of roles) { expect(h).toContain(r); expect(csv).toContain(r); } expect(csv).toContain('إعداد,سامر'); }
   for (const s of [sets[1], sets[4], sets[9], sets[15], sets[16], sets[sets.length - 1]]) { const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx(s, ExcelJS)).buffer as ArrayBuffer); for (const ws of wb.worksheets) { const all: string[] = []; ws.eachRow(r => r.eachCell(c => void all.push(String(c.value)))); expect(ws.getImages().length, ws.name).toBe(1); expect(all.some(v => v.includes('إعداد: سامر'))).toBe(true); for (const r of roles) expect(all.filter(v => v === r).length, `${ws.name} ${r}`).toBeGreaterThan(0); } }

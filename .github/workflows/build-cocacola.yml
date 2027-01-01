@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  APP_VERSION: 3.6.${{ github.run_number }}
+  APP_VERSION: 3.7.${{ github.run_number }}
 
 jobs:
   page:
