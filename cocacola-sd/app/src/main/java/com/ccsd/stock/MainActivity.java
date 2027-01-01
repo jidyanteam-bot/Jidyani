@@ -48,6 +48,10 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Android shell around the page built in /ccsd-app: files, sharing, printing, fingerprint, camera and backups. */
 public class MainActivity extends Activity {
@@ -61,6 +65,8 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest cameraRequest;
+    private final ExecutorService network = Executors.newCachedThreadPool();
+    private final Map<Integer, String> answers = new ConcurrentHashMap<>();
     private volatile Uri lastUri;
     private volatile String lastMime;
 
@@ -165,6 +171,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        network.shutdownNow();
         root.removeAllViews();
         web.destroy();
         super.onDestroy();
@@ -337,6 +344,26 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "";
             }
+        }
+
+        /** One question to the linked PC; window.__link(id) is called when linkTake(id) has the answer. */
+        @JavascriptInterface
+        public void link(int id, String config, String text) {
+            network.execute(() -> {
+                answers.put(id, Link.ask(config, text));
+                runOnUiThread(() -> js("window.__link&&window.__link(" + id + ")"));
+            });
+        }
+
+        @JavascriptInterface
+        public String linkTake(int id) {
+            String a = answers.remove(id);
+            return a == null ? "{\"err\":\"OFFLINE\"}" : a;
+        }
+
+        @JavascriptInterface
+        public String deviceName() {
+            return Build.MANUFACTURER + " " + Build.MODEL;
         }
 
         @JavascriptInterface

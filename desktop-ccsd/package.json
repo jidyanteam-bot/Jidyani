@@ -9,7 +9,7 @@
   "scripts": {
     "page": "npm --prefix ../ccsd-app run build && node copy-page.js",
     "start": "electron .",
-    "test": "node test/smoke.mjs",
+    "test": "node --test test/link.test.js && node test/smoke.mjs",
     "dist": "electron-builder --win nsis portable --x64 --publish never"
   },
   "devDependencies": {
@@ -25,7 +25,9 @@
     "files": [
       "main.js",
       "preload.js",
+      "link.js",
       "icon.png",
+      "icon.ico",
       "app/**"
     ],
     "win": {

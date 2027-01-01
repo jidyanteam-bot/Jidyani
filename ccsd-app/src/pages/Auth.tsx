@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Camera, Eye, EyeOff, Fingerprint, Link2, LogOut, Upload } from 'lucide-react';
 import jsQR from 'jsqr';
 import logo from '../logo.png';
-import { S, checkPassword, cloud, createAdmin, emit, login, logout, restoreBackup, setCloud, toast } from '../core/store';
+import { S, checkPassword, cloud, createAdmin, disconnectCloud, emit, login, logout, restoreBackup, setCloud, toast } from '../core/store';
 import { parseCloudInput } from '../core/cloud';
 import { L } from '../core/i18n';
 import { Btn, Field } from '../ui/kit';
@@ -29,13 +29,13 @@ export function Auth() {
   return <div className="auth">
     <div className="auth-side"><img src={logo} alt="" /><h1>CocaCola SD</h1><p>{L('المخزون والمرتجعات اليومية، من الافتتاح حتى الإقفال.', 'Daily stock and returns, from opening to closing.')}</p></div>
     <form className="auth-form" onSubmit={submit} key={mode}>
-      <div className="row"><h2>{{ login: L('تسجيل الدخول', 'Sign in'), setup: L('إنشاء حساب المدير', 'Create the admin account'), connect: L('ربط بقاعدة بيانات الشركة', 'Connect to the company database') }[mode]}</h2><Btn onClick={toggleLang}>{L('English', 'العربية')}</Btn></div>
+      <div className="row"><h2>{{ login: L('تسجيل الدخول', 'Sign in'), setup: L('إنشاء حساب المدير', 'Create the admin account'), connect: L('ربط بجهاز آخر', 'Link to another device') }[mode]}</h2><Btn onClick={toggleLang}>{L('English', 'العربية')}</Btn></div>
       {mode === 'connect' ? <>
-        <p className="mut">{L('من جهاز المدير: الإعدادات ← المزامنة ← رمز ربط جهاز آخر. امسح رمز QR أو الصق النص.', 'On the admin device: Settings → Sync → Code for another device. Scan the QR code or paste the text.')}</p>
+        <p className="mut">{L('افتح على الكمبيوتر: الإعدادات ← المزامنة، ثم امسح الرمز الظاهر أو الصق نصه. يعمل الربط المباشر بدون إنترنت.', 'On the PC open Settings → Sync, then scan the code shown there or paste its text. The direct link works without internet.')}</p>
         <Scanner onCode={t => run(async () => { const c = parseCloudInput(t); if (!c) throw new Error(L('هذا ليس رمز ربط', 'That is not a connection code')); await setCloud(c); setMode('login'); })} />
-        <Field label={L('رمز الربط', 'Connection code')}><textarea name="code" dir="ltr" placeholder="CCSD1:…" rows={3} /></Field>
+        <Field label={L('رمز الربط', 'Connection code')}><textarea name="code" dir="ltr" placeholder="CCSD…" rows={3} /></Field>
       </> : <>
-        {cloud.on() && <p className="note ok">{L('هذا الجهاز مرتبط بقاعدة بيانات الشركة', 'This device is connected to the company database')}</p>}
+        {cloud.on() && <p className="note ok">{cloud.cfg!.link ? L('مرتبط بالكمبيوتر. ادخل بالحساب نفسه المستخدم عليه', 'Linked to the PC. Use the same account as on the PC') : L('هذا الجهاز مرتبط بقاعدة بيانات الشركة', 'This device is connected to the company database')}</p>}
         <Field label={L('اسم المستخدم', 'Username')}><input name="u" autoComplete="username" autoCapitalize="none" spellCheck={false} dir="ltr" required autoFocus /></Field>
         {mode === 'setup' && <Field label={L('الاسم الكامل (اختياري)', 'Full name (optional)')}><input name="n" /></Field>}
         <Field label={L('كلمة المرور', 'Password')}><Password name="p" required autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} /></Field>
@@ -46,16 +46,17 @@ export function Auth() {
       <Btn kind="pri" type="submit" disabled={busy}>{{ login: L('دخول', 'Sign in'), setup: L('إنشاء الحساب', 'Create account'), connect: L('ربط الجهاز', 'Connect device') }[mode]}</Btn>
       <div className="alt">
         {mode === 'connect' ? <button type="button" onClick={() => setMode(fresh ? 'setup' : 'login')}><ArrowLeft className="flip" />{L('رجوع', 'Back')}</button>
-          : !cloud.on() && <button type="button" onClick={() => setMode('connect')}><Link2 />{L('ربط بقاعدة بيانات الشركة', 'Connect to the company database')}</button>}
+          : !cloud.on() && <button type="button" onClick={() => setMode('connect')}><Link2 />{L('ربط بالكمبيوتر أو بالسيرفر', 'Link to the PC or the server')}</button>}
         {mode === 'setup' && !S.users.length && <><button type="button" onClick={() => file.current!.click()}><Upload />{L('استعادة من نسخة احتياطية', 'Restore from a backup')}</button>
           <input ref={file} type="file" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(async () => { const n = await restoreBackup(await f.text()); toast(L(`استُعيد ${n} يوم. سجّل الدخول بحسابك السابق`, `Restored ${n} days. Sign in with your previous account`)); if (S.users.length) setMode('login'); }); }} /></>}
-        {mode === 'login' && cloud.on() && !S.users.length && <button type="button" onClick={() => setMode('setup')}>{L('شركة جديدة؟ إنشاء حساب المدير', 'New company? Create the admin account')}</button>}
+        {mode !== 'connect' && cloud.on() && !S.users.length && <button type="button" onClick={() => void disconnectCloud().then(() => setMode('setup'))}><ArrowLeft className="flip" />{L('إلغاء الربط', 'Cancel the link')}</button>}
+        {mode === 'login' && cloud.on() && !cloud.cfg!.link && !S.users.length && <button type="button" onClick={() => setMode('setup')}>{L('شركة جديدة؟ إنشاء حساب المدير', 'New company? Create the admin account')}</button>}
         {mode === 'setup' && cloud.on() && <button type="button" onClick={() => setMode('login')}>{L('لدي حساب', 'I have an account')}</button>}
       </div>
     </form></div>;
 }
 
-function Scanner({ onCode }: { onCode: (t: string) => void }) {
+export function Scanner({ onCode }: { onCode: (t: string) => void }) {
   const [on, setOn] = useState(false), [err, setErr] = useState(''), video = useRef<HTMLVideoElement>(null), cb = useRef(onCode); cb.current = onCode;
   useEffect(() => {
     if (!on) return; let stop = false, stream: MediaStream | undefined; const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true })!;

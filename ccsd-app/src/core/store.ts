@@ -5,9 +5,9 @@ import { L } from './i18n';
 import { N, addDays, addMonths, blank, isDate, same, today } from './util';
 import { DEF_CFG, activeProducts, calcDay, calcSku, dayHas, daySummary, rowHas, setContext, G5 } from './calc';
 import { mergeDay, setCell } from './merge';
-import { Firebase, authErr, isConflict, isNet, type CloudCfg, type SyncState } from './cloud';
+import { Firebase, authErr, isConflict, isNet, netOn, type CloudCfg, type SyncState } from './cloud';
 import { hashPw, rndSalt } from './crypto';
-import { APP_VERSION, autoBackup, hasAutoBackup } from './platform';
+import { APP_VERSION, autoBackup, desktop, hasAutoBackup } from './platform';
 import type { Cfg, Change, Day, Hist, LogRow, Month, Num, Product, Row, Trash, User } from './types';
 import seed from './seed.json';
 
@@ -212,7 +212,7 @@ async function rebuildMonths(months: Iterable<string>, quiet = false) {
 }
 
 /* ---------- cloud sync ---------- */
-let dirty: Dirty[] = [], seq = Date.now(), syncTimer: ReturnType<typeof setTimeout> | undefined, busy = false;
+let dirty: Dirty[] = [], seq = Date.now(), syncTimer: ReturnType<typeof setTimeout> | undefined, busy = false, again = false, watching = false;
 const keyOf = (x: Dirty) => x.c + '/' + x.id;
 /** Each queued change carries a ticket; an upload only clears the ticket it actually sent. */
 async function queue(items: Dirty[]) {
@@ -223,7 +223,7 @@ async function queue(items: Dirty[]) {
   await DB.setMeta('dirty', dirty); syncSoon();
 }
 async function done(x: Dirty) { dirty = dirty.filter(y => !(keyOf(y) === keyOf(x) && y.n === x.n)); S.pending = dirty.length; await DB.setMeta('dirty', dirty); }
-function syncSoon(ms = 2500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => void sync(), ms); }
+function syncSoon(ms = cloud.cfg?.link ? 500 : 2500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => void sync(), ms); }
 
 const pubUser = (u: User) => ({ username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, created: u.created, updatedAt: u.updatedAt || Date.now() });
 async function takeDay(r: Day) {                       // no await between read and set: typing can never be lost here
@@ -244,7 +244,8 @@ async function pushDay(x: Dirty) {
   }
 }
 export async function sync(full = false) {
-  if (!cloud.on() || busy || !cloud.tok || !S.user) return;
+  if (!cloud.active() || !cloud.tok || !S.user) return;
+  if (busy) { again = true; return; }
   busy = true; S.sync = 'sync'; emit();
   const start = Date.now(); let changed = false; touched.clear();
   try {
@@ -280,31 +281,63 @@ export async function sync(full = false) {
     S.lastSync = start; await DB.setMeta('lastSync', start); S.syncErr = ''; S.sync = 'ok';
     if (S.user?.disabled) { busy = false; await logout(); toast(L('أوقف المدير هذا الحساب', 'This account was disabled by the admin'), undefined, 'err'); }
   } catch (e) { S.syncErr = authErr(e); S.sync = isNet(e) ? 'offline' : 'err'; }
-  finally { busy = false; emit(); }
+  finally { busy = false; emit(); if (again) { again = false; syncSoon(100); } }
+}
+/** Direct link: keeps one question open on the PC, so a change made there appears here within a second. */
+async function watch() {
+  if (watching || !cloud.cfg?.link || cloud.cfg.link.local) return;
+  watching = true; let seen = -1;
+  while (cloud.cfg?.link && S.user) {
+    if (document.hidden || !cloud.tok) { await new Promise(r => setTimeout(r, 1500)); continue; }
+    try { const s = await cloud.wait(seen); if (s !== seen) { seen = s; await sync(); } } catch { seen = -1; /* send and fetch as soon as the PC is back */ if (S.sync !== 'sync') { S.sync = 'offline'; emit(); } await new Promise(r => setTimeout(r, 4000)); }
+  }
+  watching = false;
+}
+/** Work with or without the internet. Without it nothing leaves the device or the local network; changes wait and are sent later. */
+export function setNet(on: boolean) {
+  localStorage.setItem('ccsd_net', on ? 'on' : 'off'); S.syncErr = '';
+  if (cloud.on() && !cloud.cfg!.link) S.sync = on ? 'idle' : 'paused';
+  emit(); if (on) void sync(true);
 }
 export async function markAllDirty() {
   await queue([...[...S.days.keys()].map(id => ({ c: 'days', id })), ...[...S.months.keys()].map(id => ({ c: 'months', id })), ...S.products.map(p => ({ c: 'products', id: p.code })), ...(await DB.all<User>('users')).map(u => ({ c: 'users', id: u.username })), { c: 'config', id: 'main' }]);
 }
-export async function setCloud(c: CloudCfg) { cloud.cfg = c; await DB.setMeta('cloud', c); S.sync = 'idle'; emit(); }
+export async function setCloud(c: CloudCfg) {
+  cloud.cfg = c; await DB.setMeta('cloud', c); S.lastSync = 0; await DB.setMeta('lastSync', 0);   // a new place: fetch everything once
+  S.sync = cloud.active() ? 'idle' : 'paused'; emit();
+}
+/** Windows: this PC becomes the meeting point for the phones on the same network. */
+export async function startLink() {
+  const d = desktop()!, i = await d.linkHost('start'); if (!i) throw new Error(L('تعذر تشغيل الربط', 'Could not start the link'));
+  await DB.setMeta('dirty', dirty = []); cloud.tok = null; cloud.cfg = { apiKey: 'link', projectId: i.name, link: { ...i.link, local: true } };
+  await cloud.enrol(S.user!.username, await DB.all<User>('users'));
+  await setCloud({ apiKey: 'link', projectId: i.name, link: { id: i.link.id, key: '', hosts: [], port: 0, local: true } });
+  await markAllDirty(); await sync(true); void log(L('تشغيل الربط المباشر', 'Direct link started'));
+}
 export async function disconnectCloud() {
+  if (cloud.cfg?.link?.local) await desktop()?.linkHost('stop');
   await DB.delAll('meta', ['cloud', 'token', 'dirty']); cloud.cfg = null; cloud.tok = null; dirty = []; S.pending = 0; S.sync = 'off'; emit();
 }
 /** Admin: creates/joins the Firebase project and uploads everything. */
 export async function connectCloud(c: CloudCfg, pw: string) {
   const u = (await DB.get<User>('users', S.user!.username))!;
   if (u.hash !== hashPw(pw, u.salt!)) throw new Error(L('كلمة المرور غير صحيحة', 'Wrong password'));
-  if (pw.length < 6) throw new Error(L('يتطلب Firebase ستة أحرف على الأقل. غيّر كلمة مرورك أولاً', 'Firebase needs at least 6 characters. Change your password first'));
-  const prev = cloud.cfg; cloud.cfg = c;
+  if (!c.link && pw.length < 6) throw new Error(L('يتطلب Firebase ستة أحرف على الأقل. غيّر كلمة مرورك أولاً', 'Firebase needs at least 6 characters. Change your password first'));
+  const prev = cloud.cfg; cloud.cfg = c; let joined = false;
   try {
-    try { await cloud.auth('signUp', u.username, pw); } catch (e) { if (/EMAIL_EXISTS/.test(String((e as { code?: string }).code))) await cloud.auth('signInWithPassword', u.username, pw); else throw e; }
+    try { await cloud.auth('signUp', u.username, pw); } catch (e) { if (/EMAIL_EXISTS/.test(String((e as { code?: string }).code)) || c.link) { await cloud.auth('signInWithPassword', u.username, pw); joined = true; } else throw e; }
   } catch (e) { cloud.cfg = prev; throw new Error(authErr(e)); }
-  await setCloud(c); u.updatedAt = Date.now(); await DB.put('users', u); await markAllDirty(); await sync(true);
+  await setCloud(c);
+  // joining an existing team: its admin decides this account's name and role
+  const prof = joined ? (await cloud.get<User>('users', u.username)).v : null;
+  if (prof) { Object.assign(u, prof); S.user = u; } else u.updatedAt = Date.now();
+  await DB.put('users', u); S.users = await DB.all('users'); await markAllDirty(); await sync(true); void watch();
   void log(L('ربط المزامنة السحابية', 'Cloud sync connected'), c.projectId);
 }
 
 /* ---------- accounts ---------- */
 const NAME_RE = /^[a-z0-9_.-]{3,24}$/;
-const minPw = () => (cloud.on() ? 6 : 4);
+const minPw = () => (cloud.on() && !cloud.cfg!.link ? 6 : 4);
 function checkCreds(u: string, p: string) {
   if (!NAME_RE.test(u)) throw new Error(L('اسم المستخدم: 3–24 حرفاً إنجليزياً أو رقماً', 'Username: 3–24 English letters or digits'));
   if (p.length < minPw()) throw new Error(L(`كلمة المرور ${minPw()} أحرف على الأقل`, `Password must be at least ${minPw()} characters`));
@@ -426,7 +459,7 @@ async function retention() {
 }
 async function enter() {
   S.users = await DB.all('users'); S.date = today(); S.view = 'home'; S.hist = []; S.redo = []; trail.length = 0; S.phase = 'app'; emit();
-  void sync(); setTimeout(() => void dailyBackup().catch(() => {}), 4000);
+  void sync(); void watch(); setTimeout(() => void dailyBackup().catch(() => {}), 4000);
 }
 export async function init() {
   try { await DB.open(); } catch { S.phase = 'fatal'; return emit(); }
@@ -448,13 +481,14 @@ export async function init() {
   for (const d of days) S.days.set(d.date, d.ts ? d : { ...d, ts: {} });
   for (const m of months) S.months.set(m.month, m);
   cloud.cfg = (await DB.meta<CloudCfg>('cloud')) ?? null; cloud.tok = (await DB.meta<any>('token')) ?? null;
-  S.lastSync = (await DB.meta<number>('lastSync')) || 0; dirty = (await DB.meta<Dirty[]>('dirty')) || []; S.pending = dirty.length; S.sync = cloud.on() ? 'idle' : 'off';
+  S.lastSync = (await DB.meta<number>('lastSync')) || 0; dirty = (await DB.meta<Dirty[]>('dirty')) || []; S.pending = dirty.length; S.sync = !cloud.on() ? 'off' : cloud.active() ? 'idle' : 'paused';
+  desktop()?.onLink?.(() => { if (cloud.cfg?.link?.local) syncSoon(300); });
   await rebuildMonths([...S.days.keys()].map(d => d.slice(0, 7))); await retention();
 
-  setInterval(() => { if (S.user && navigator.onLine !== false) void sync(); }, 60000);
+  setInterval(() => { if (S.user && (cloud.cfg?.link || navigator.onLine !== false)) void sync(); }, 60000);
   addEventListener('online', () => void sync());
-  addEventListener('offline', () => { if (cloud.on()) { S.sync = 'offline'; emit(); } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) void flush(); else void sync(); });
+  addEventListener('offline', () => { if (cloud.active() && !cloud.cfg!.link) { S.sync = 'offline'; emit(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void flush().then(() => { if (cloud.cfg?.link) void sync(); }); else void sync(); });
   addEventListener('pagehide', () => void flush());
   window.flushSave = flush; window.desktop?.onFlush(flush);
 

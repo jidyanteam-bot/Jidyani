@@ -7,15 +7,22 @@ interface AndroidBridge {
   shareLast?(): void; shareText?(t: string): void; print?(title: string): void; openUrl?(u: string): void;
   autoBackup?(name: string, text: string): boolean; listBackups?(): string; readBackup?(name: string): string;
   canBiometric?(): boolean; biometric?(title: string, cancel: string): void; haptic?(): void;
+  link?(id: number, cfg: string, text: string): void; linkTake?(id: number): string; deviceName?(): string;
 }
 interface Desktop {
   saveFile(name: string, data: Uint8Array): Promise<string | null>; reveal(path: string): void;
   pdf(name: string, landscape: boolean): Promise<string | null>;
   autoBackup(name: string, text: string): Promise<boolean>; listBackups(): Promise<BackupInfo[]>; readBackup(name: string): Promise<string>;
-  openBackups(): void; openUrl(u: string): void; setDark(d: boolean): void; onFlush(fn: () => Promise<void>): void; version: string;
+  openBackups(): void; openUrl(u: string): void; setDark(d: boolean): void;
+  linkHost(action: 'info' | 'start' | 'stop' | 'rotate'): Promise<LinkInfo | null>; linkLocal(msg: object): Promise<LinkReply>; linkAsk(cfg: LinkCfg, text: string): Promise<string>;
+  onLink(fn: () => void): void; linkBackground(on?: boolean): Promise<boolean>; firewall(): Promise<boolean>; deviceName: string;
+  onFlush(fn: () => Promise<void>): void; version: string;
 }
+export interface LinkCfg { id: string; key: string; hosts: string[]; port: number; /** this PC is itself the meeting point */ local?: boolean }
+export interface LinkReply { v?: unknown; err?: string }
+export interface LinkInfo { link: LinkCfg; name: string; running: boolean; devices: { name: string; user: string; at: number }[] }
 export interface BackupInfo { name: string; size: number; at: number }
-declare global { interface Window { AndroidBridge?: AndroidBridge; desktop?: Desktop; __bio?: (ok: boolean) => void; onAndroidBack?: () => boolean; flushSave?: () => Promise<void> } }
+declare global { interface Window { AndroidBridge?: AndroidBridge; desktop?: Desktop; __bio?: (ok: boolean) => void; onAndroidBack?: () => boolean; flushSave?: () => Promise<void>; __link?: (id: number) => void } }
 
 const A = () => window.AndroidBridge, D = () => window.desktop;
 export const host: 'android' | 'windows' | 'web' = A() ? 'android' : D() ? 'windows' : 'web';
@@ -56,3 +63,19 @@ export const openBackups = () => D()?.openBackups();
 
 export const canBiometric = () => { try { return !!A()?.canBiometric?.(); } catch { return false; } };
 export const biometric = (title: string, cancel: string) => new Promise<boolean>(res => { window.__bio = ok => res(ok); A()!.biometric!(title, cancel); });
+
+/* ---------- direct link (sealed messages over the local network; the key work is done by the host) ---------- */
+export const canLink = () => !!(A()?.link || D()?.linkAsk);
+export const canHostLink = () => !!D()?.linkHost;
+export const desktop = () => D();
+const waiting = new Map<number, (text: string) => void>(); let linkSeq = 0;
+function androidLink(cfg: LinkCfg, text: string) {
+  window.__link = id => { const f = waiting.get(id); waiting.delete(id); f?.(A()!.linkTake!(id)); };
+  return new Promise<string>(res => { const id = ++linkSeq; waiting.set(id, res); A()!.link!(id, JSON.stringify(cfg), text); });
+}
+export async function linkCall(cfg: LinkCfg, msg: object): Promise<LinkReply> {
+  const a = A(), d = D();
+  if (cfg.local) return d ? d.linkLocal(msg) : { err: 'OFFLINE' };
+  const text = JSON.stringify({ ...msg, d: a?.deviceName?.() ?? d?.deviceName ?? 'web' });
+  try { return JSON.parse(a?.link ? await androidLink(cfg, text) : d ? await d.linkAsk(cfg, text) : '{"err":"OFFLINE"}'); } catch { return { err: 'OFFLINE' }; }
+}

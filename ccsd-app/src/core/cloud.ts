@@ -1,12 +1,17 @@
-/* Firebase over REST (no SDK). Same documents as v1, so old and new versions can share one project. */
+/* Two ways to share the same documents: Firebase over REST (as in v1), or a direct link to the Windows app on the same network. */
 import { b64utf8, safeId, unb64utf8 } from './util';
 import { L } from './i18n';
 import { DB } from './db';
+import { linkCall, type LinkCfg } from './platform';
 
-export interface CloudCfg { apiKey: string; projectId: string; authBase?: string; tokenBase?: string; fsBase?: string }
+export interface CloudCfg { apiKey: string; projectId: string; authBase?: string; tokenBase?: string; fsBase?: string; /** direct link to a PC on the same network, instead of Firebase */ link?: LinkCfg }
 interface Tok { idToken: string; refreshToken: string; exp: number; user?: string }
 type Coded = Error & { code?: string };
-export type SyncState = 'off' | 'idle' | 'sync' | 'ok' | 'offline' | 'err';
+export type SyncState = 'off' | 'idle' | 'sync' | 'ok' | 'offline' | 'err' | 'paused';
+
+/** The person's choice: may the app use the internet? The direct link stays inside the local network and is not affected. */
+export const netOn = () => localStorage.getItem('ccsd_net') !== 'off';
+let viaLink = false;
 
 const TIMEOUT = 25000;
 const fail = (code: string, msg = code): Coded => Object.assign(new Error(msg), { code });
@@ -15,17 +20,31 @@ export class Firebase {
   cfg: CloudCfg | null = null;
   tok: Tok | null = null;
   on() { return !!(this.cfg?.apiKey && this.cfg.projectId); }
+  /** Connected, and allowed to talk right now. */
+  active() { return this.on() && (!!this.cfg!.link || netOn()); }
+  private async ask<T = any>(op: string, a: object = {}): Promise<T> {
+    viaLink = true;
+    const r = await linkCall(this.cfg!.link!, { op, now: Date.now(), t: this.tok?.idToken, ...a });
+    if (r.err) throw r.err === 'OFFLINE' ? new TypeError('offline') : fail(r.err);
+    return r.v as T;
+  }
+  /** Returns when something changed on the PC, or after 25 s. */
+  wait(seen: number) { return this.ask<number>('wait', { seen }); }
+  async enrol(u: string, users: { username: string; salt?: string; hash?: string }[]) { const j = await this.ask('enrol', { u, users }); await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u); }
   private ab() { return this.cfg!.authBase || 'https://identitytoolkit.googleapis.com/v1'; }
   private tb() { return this.cfg!.tokenBase || 'https://securetoken.googleapis.com/v1'; }
   private fb() { return `${this.cfg!.fsBase || 'https://firestore.googleapis.com/v1'}/projects/${this.cfg!.projectId}/databases/(default)/documents`; }
 
   private async post(url: string, body: unknown, form = false) {
+    if (!netOn()) throw new TypeError('internet off');
     const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(TIMEOUT), headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body: form ? body as string : JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw fail(j.error?.message || 'HTTP ' + r.status);
     return j;
   }
   async auth(kind: 'signUp' | 'signInWithPassword', u: string, p: string, keep = true) {
+    viaLink = !!this.cfg!.link;
+    if (this.cfg!.link) { const j = await this.ask(kind, { u, p, keep }); if (keep) await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u); return; }
     const j = await this.post(`${this.ab()}/accounts:${kind}?key=${this.cfg!.apiKey}`, { email: u + '@ccsd-stock.app', password: p, returnSecureToken: true });
     if (keep) await this.setTok(j.idToken, j.refreshToken, j.expiresIn, u);
   }
@@ -42,6 +61,7 @@ export class Firebase {
     return this.tok.idToken;
   }
   async changePw(password: string) {
+    if (this.cfg!.link) { const j = await this.ask('changePw', { u: this.tok?.user, p: password }); return this.setTok(j.idToken, j.refreshToken, j.expiresIn); }
     const j = await this.post(`${this.ab()}/accounts:update?key=${this.cfg!.apiKey}`, { idToken: await this.token(), password, returnSecureToken: true });
     await this.setTok(j.idToken, j.refreshToken, j.expiresIn);
   }
@@ -54,6 +74,7 @@ export class Firebase {
   }
   private dec(d: any) { try { return JSON.parse(d.fields.payload.stringValue); } catch { return null; } }
   async get<T>(c: string, id: string): Promise<{ v: T | null; rev: string | null }> {
+    if (this.cfg!.link) return this.ask('get', { c, id });
     const d = await this.req('GET', `/${c}/${safeId(id)}`);
     return { v: d ? this.dec(d) : null, rev: d?.updateTime ?? null };
   }
@@ -63,12 +84,14 @@ export class Firebase {
    * With rev, the write only succeeds if nobody changed the document since it was read.
    */
   async put(c: string, id: string, o: object, rev?: string | null) {
+    if (this.cfg!.link) return this.ask<void>('put', { c, id, v: o, rev });
     const pre = rev === undefined ? '' : rev === null ? '?currentDocument.exists=false' : '?currentDocument.updateTime=' + encodeURIComponent(rev);
     const r = await this.req('PATCH', `/${c}/${safeId(id)}${pre}`, { fields: { payload: { stringValue: JSON.stringify(o) }, updatedAt: { integerValue: String(Date.now()) }, by: { stringValue: (o as { updatedBy?: string }).updatedBy || '' } } });
     if (r === null) throw fail('FAILED_PRECONDITION');
   }
-  del(c: string, id: string) { return this.req('DELETE', `/${c}/${safeId(id)}`); }
+  del(c: string, id: string) { return this.cfg!.link ? this.ask('del', { c, id }) : this.req('DELETE', `/${c}/${safeId(id)}`); }
   async since<T>(c: string, ts: number): Promise<T[]> {
+    if (this.cfg!.link) return this.ask('since', { c, ts });
     const j = await this.req('POST', ':runQuery', { structuredQuery: { from: [{ collectionId: c }], where: { fieldFilter: { field: { fieldPath: 'updatedAt' }, op: 'GREATER_THAN_OR_EQUAL', value: { integerValue: String(Math.max(0, ts)) } } } } });
     return (j || []).filter((x: any) => x.document).map((x: any) => this.dec(x.document)).filter(Boolean);
   }
@@ -81,13 +104,24 @@ export function parseCloudInput(txt: string): CloudCfg | null {
   if (txt.startsWith('CCSD1:')) {
     try { const o = JSON.parse(unb64utf8(txt.slice(6).trim())); return o.k && o.p ? { apiKey: o.k, projectId: o.p } : null; } catch { return null; }
   }
+  if (txt.startsWith('CCSD2:')) {
+    try { const o = JSON.parse(unb64utf8(txt.slice(6).trim())); return o.i && o.k && Array.isArray(o.h) && o.p ? { apiKey: 'link', projectId: String(o.n || 'PC'), link: { id: o.i, key: o.k, hosts: o.h.map(String), port: +o.p } } : null; } catch { return null; }
+  }
   const k = txt.match(/apiKey["'\s]*:\s*["']([^"']+)["']/), p = txt.match(/projectId["'\s]*:\s*["']([^"']+)["']/);
   return k && p ? { apiKey: k[1], projectId: p[1] } : null;
 }
 export const cloudCode = (c: CloudCfg) => 'CCSD1:' + b64utf8(JSON.stringify({ k: c.apiKey, p: c.projectId }));
 
+export const linkCode = (l: LinkCfg, name: string) => 'CCSD2:' + b64utf8(JSON.stringify({ i: l.id, k: l.key, h: l.hosts, p: l.port, n: name }));
+
 export function authErr(e: unknown): string {
   const c = String((e as Coded)?.code || (e as Error)?.message || '');
+  if (isNet(e) && viaLink) return L('تعذر الوصول إلى الكمبيوتر. تأكد أن تطبيق ويندوز مفتوح وأن الجهازين على الشبكة نفسها. عملك محفوظ هنا ويُرسل عند عودة الاتصال', 'The PC cannot be reached. Check that the Windows app is open and both devices are on the same network. Your work is saved here and will be sent when it is back');
+  if (isNet(e) && !netOn()) return L('العمل بالإنترنت متوقف من الإعدادات', 'Internet use is turned off in Settings');
+  if (/LINK_KEY/.test(c)) return L('أُلغي رمز هذا الجهاز من الكمبيوتر. افصله ثم امسح الرمز الجديد', 'This device’s code was cancelled on the PC. Disconnect, then scan the new code');
+  if (/LINK_SIGNUP/.test(c)) return L('هذا المستخدم غير موجود على الكمبيوتر. أضفه هناك أولاً من الإعدادات ← المستخدمون', 'This user does not exist on the PC. Add it there first in Settings → Users');
+  if (/USER_DISABLED/.test(c)) return L('هذا الحساب موقوف', 'This account is disabled');
+  if (/CLOCK/.test(c)) return L('تاريخ هذا الجهاز غير صحيح. اضبطه ثم أعد المحاولة', 'The date on this device is wrong. Set it and try again');
   if (isNet(e)) return L('لا يوجد اتصال بالإنترنت', 'No internet connection');
   if (/INVALID_LOGIN|INVALID_PASSWORD|EMAIL_NOT_FOUND|INVALID_EMAIL/.test(c)) return L('اسم المستخدم أو كلمة المرور غير صحيحة', 'Wrong username or password');
   if (/EMAIL_EXISTS/.test(c)) return L('اسم المستخدم مسجل مسبقاً', 'Username already exists');

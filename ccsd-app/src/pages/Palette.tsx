@@ -24,7 +24,7 @@ export function Palette() {
     ...SECS().map(s => ({ k: 's' + s.id, t: L('إدخال: ', 'Enter: ') + s.t, s: L('قسم', 'Section'), I: PencilLine, run: () => go('entry', { sec: s.id }) })),
     { k: 'carry', t: L('ترحيل إقفال الأمس كافتتاح', "Carry yesterday's closing into opening"), I: Copy, run: () => { go('entry', { sec: 'open' }); carryForward(); } },
     { k: 'exp', t: L('تصدير ومشاركة', 'Export & share'), I: Download, run: openExport }, { k: 'th', t: L('تبديل المظهر', 'Switch theme'), I: Moon, run: () => setTheme(isDark() ? 'light' : 'dark') }, { k: 'lg', t: L('English', 'العربية'), I: Languages, run: toggleLang },
-    ...(cloud.on() ? [{ k: 'sy', t: L('مزامنة الآن', 'Sync now'), I: RefreshCw, run: () => void sync() }] : []),
+    ...(cloud.active() ? [{ k: 'sy', t: L('مزامنة الآن', 'Sync now'), I: RefreshCw, run: () => void sync() }] : []),
     ...S.products.filter(p => p.active).map(p => ({ k: p.code, t: p.name, s: catName(p.cat), I: Boxes, run: () => go('product', { sku: p.code }) })),
   ];
   const hits: Cmd[] = [...(d ? [{ k: 'd', t: longDate(d), s: L('انتقال إلى التاريخ', 'Go to date'), I: CalendarDays, run: () => { setDate(d); if (['archive', 'settings'].includes(S.view)) go('home'); } }] : []), ...cmds.filter(c => n(q).split(' ').every(w => n(c.t + ' ' + (c.s ?? '') + ' ' + c.k).includes(w)))].slice(0, 9);

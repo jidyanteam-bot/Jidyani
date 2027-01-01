@@ -1,10 +1,14 @@
 // CocaCola SD for Windows: native window, files, PDF and automatic backups around the page built in ../ccsd-app.
 // Data stays in the app's own storage (IndexedDB under %APPDATA%\CocaCola SD) and survives updates.
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, Tray } = require('electron');
+const { execFile } = require('child_process');
 const fs = require('fs');
 const fsp = fs.promises;
+const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
+
+const { Hub, ask, PORT } = require('./link');
 
 const PAGE = path.join(__dirname, 'app', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
@@ -14,6 +18,9 @@ const colors = (dark) => (dark ? { color: '#111214', symbolColor: '#f1f0ef' } : 
 
 let win = null;
 let closing = false;
+let tray = null;
+let hub = null;
+const startHidden = process.argv.includes('--hidden');
 const savedPaths = new Set(); // only files this app wrote can be revealed
 
 if (!app.requestSingleInstanceLock()) app.exit();
@@ -52,7 +59,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   const wc = win.webContents;
-  win.once('ready-to-show', () => { if (s.max) win.maximize(); win.show(); });
+  win.once('ready-to-show', () => { if (startHidden && keepRunning()) return toTray(); if (s.max) win.maximize(); win.show(); });
   wc.once('did-finish-load', () => { if (s.zoom) wc.setZoomLevel(s.zoom); });
   win.loadFile(PAGE);
 
@@ -84,12 +91,48 @@ function createWindow() {
   win.on('close', (e) => {
     if (closing) return;
     e.preventDefault();
-    closing = true;
     saveState();
+    if (keepRunning()) { flush(); return toTray(); }
+    closing = true;
     flush().finally(() => win.destroy());
   });
   win.on('closed', () => { win = null; });
   wc.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && !closing) wc.reload(); });
+}
+
+/* ---------- direct link with phones ---------- */
+const keepRunning = () => !!(hub?.enabled && hub.meta.background);
+function showWindow() {
+  if (!win) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  tray?.destroy(); tray = null;
+}
+/** The window closes but the link keeps serving the phones; the icon near the clock brings it back. */
+function toTray() {
+  win.hide();
+  if (tray) return;
+  tray = new Tray(path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  tray.setToolTip('CocaCola SD');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'فتح CocaCola SD', click: showWindow }, { type: 'separator' }, { label: 'خروج', click: quit }]));
+  tray.on('click', showWindow);
+}
+function quit() { closing = true; flush().finally(() => { tray?.destroy(); win?.destroy(); app.quit(); }); }
+function setBackground(on) {
+  hub.meta.background = !!on; hub.saveMeta();
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] });
+}
+/** Allows the link's port, from the local network only. Windows shows its own administrator question first. */
+function firewall() {
+  if (process.platform !== 'win32') return false;
+  const exe = process.execPath.replace(/'/g, "''"), port = hub.meta.port;
+  const inner = `Get-NetFirewallApplicationFilter -Program '${exe}' -ErrorAction SilentlyContinue | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | Remove-NetFirewallRule
+Remove-NetFirewallRule -DisplayName 'CocaCola SD link' -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName 'CocaCola SD link' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${port} -RemoteAddress LocalSubnet -ErrorAction Stop
+New-NetFirewallRule -DisplayName 'CocaCola SD link' -Direction Inbound -Action Allow -Protocol UDP -LocalPort ${PORT} -RemoteAddress LocalSubnet -ErrorAction Stop`;
+  const b64 = Buffer.from(inner, 'utf16le').toString('base64');
+  const outer = `$p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','${b64}'; exit $p.ExitCode`;
+  return new Promise((res) => execFile('powershell.exe', ['-NoProfile', '-Command', outer], { windowsHide: true }, (e) => res(!e)));
 }
 
 let flushSeq = 0;
@@ -157,9 +200,24 @@ handle('listBackups', backups);
 handle('readBackup', (name) => { if (!isBackup(String(name))) throw new Error('name'); return fsp.readFile(path.join(backupDir(), name), 'utf8'); });
 handle('openBackups', async () => { await fsp.mkdir(backupDir(), { recursive: true }); return shell.openPath(backupDir()); });
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+handle('linkHost', async (action) => {
+  if (action === 'start') await hub.start();
+  else if (action === 'rotate') hub.rotate();
+  else if (action === 'stop') { if (hub.enabled) setBackground(false); await hub.stop(); }
+  return hub.info();
+});
+// answers, never exceptions: the page treats both sides of the link the same way
+handle('linkLocal', async (m) => { if (!hub.server) return { err: 'OFFLINE' }; try { return { v: await hub.call(m, true) }; } catch (e) { return { err: e.code || 'HTTP500' }; } });
+handle('linkAsk', async (link, text) => { try { return await ask(link, String(text)); } catch (e) { return JSON.stringify({ err: e.code || 'OFFLINE' }); } });
+handle('linkBackground', (on) => { if (on !== undefined && hub.enabled) setBackground(on); return keepRunning(); });
+handle('firewall', firewall);
+ipcMain.on('deviceName', (e) => { e.returnValue = os.hostname(); });
+
+app.on('second-instance', () => showWindow());
 app.on('window-all-closed', () => app.quit());
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  hub = new Hub(path.join(app.getPath('userData'), 'link'), { port: +process.env.CCSD_LINK_PORT || PORT, onChange: () => win?.webContents.send('link') });
+  if (hub.enabled) await hub.start().catch((e) => console.error('link:', e.message)); // the app itself must open in any case
   Menu.setApplicationMenu(null);
   // The camera is used only to scan a connection QR code. Everything else is refused.
   const ok = (wc, p, d) => wc === win?.webContents && ((p === 'media' && !(d?.mediaTypes || []).includes('audio') && d?.mediaType !== 'audio') || p === 'clipboard-sanitized-write');

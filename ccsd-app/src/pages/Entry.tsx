@@ -51,7 +51,7 @@ const Cell = memo(function Cell({ date, code, col: c, value, r, k, usual, cards,
       e.preventDefault(); const back = e.code === 'KeyZ' && !e.shiftKey;
       finish(); el.blur(); void (back ? undo() : redo()); return;
     }
-    if (e.key === 'Escape' && touched.current) { e.stopPropagation(); typeCell(date, code, c.f, c.i, start.current); touched.current = false; setTxt(start.current == null ? '' : String(start.current)); return; }
+    if (e.key === 'Escape' && touched.current) { e.stopPropagation(); typeCell(date, code, c.f, c.i, start.current); touched.current = false; setTxt(null); return; }
     if (e.key === 'Enter') { e.preventDefault(); if (cards) { if (!focusCell(r, k + 1)) if (!focusCell(r + 1, 0)) el.blur(); } else if (!focusCell(r + (e.shiftKey ? -1 : 1), k)) focusCell(0, k + 1) || el.blur(); return; }
     if (cards) return;
     if (e.key === 'ArrowDown') move(1, 0); else if (e.key === 'ArrowUp') move(-1, 0);
@@ -60,9 +60,9 @@ const Cell = memo(function Cell({ date, code, col: c, value, r, k, usual, cards,
   const odd = usual != null && value != null && value > usual * 4 && value - usual > 50, neg = value != null && value < 0;
   return <input data-cell={`${r}:${k}`} className={cx('cell', (odd || neg) && 'odd')} inputMode="decimal" autoComplete="off" enterKeyHint="next" aria-label={label} title={neg ? L('قيمة سالبة', 'Negative value') : odd ? L(`أعلى بكثير من المعتاد (${fmtq(usual)})`, `Far above usual (${fmtq(usual)})`) : undefined}
     value={txt ?? (value == null ? '' : String(value))} placeholder="·"
-    onFocus={e => { start.current = value; touched.current = false; setTxt(value == null ? '' : String(value)); e.currentTarget.select(); fresh.current = true; }}
+    onFocus={e => { start.current = value; touched.current = false; setTxt(null); e.currentTarget.select(); fresh.current = true; }}
     onMouseUp={e => { if (fresh.current) e.preventDefault(); fresh.current = false; }}
-    onChange={e => { const s = e.target.value; touched.current = true; setTxt(s); if (/^-?[\d.,]*$/.test(latinDigits(s).trim())) { const n = parseNum(s); if (n !== undefined) typeCell(date, code, c.f, c.i, n); } }}
+    onChange={e => { const s = e.target.value; if (!touched.current) start.current = value; /* another device may have changed it since the focus */ touched.current = true; setTxt(s); if (/^-?[\d.,]*$/.test(latinDigits(s).trim())) { const n = parseNum(s); if (n !== undefined) typeCell(date, code, c.f, c.i, n); } }}
     onBlur={() => { finish(); setTxt(null); }} onKeyDown={key}
     onPaste={e => { const s = e.clipboardData.getData('text'); if (onPaste && /[\t\n]/.test(s.trim())) { e.preventDefault(); touched.current = false; onPaste(r, k, s); e.currentTarget.blur(); } }} />;
 });

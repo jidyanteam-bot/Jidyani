@@ -53,6 +53,8 @@ jobs:
           EXE="$(find "$LOCALAPPDATA/Programs" -name 'CocaCola SD.exe' | head -1)"
           echo "installed: $EXE"
           OLD_ELECTRON="$EXE" APP_EXE="$EXE" SETUP="$PWD/dist/CocaCola-SD-Setup.exe" node test/smoke.mjs
+          node --test test/link.test.js
+          APP_EXE="$EXE" node test/link-app.mjs
 
       - uses: actions/upload-artifact@v4
         if: always()

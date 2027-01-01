@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Archive, BarChart3, Boxes, CloudOff, CloudUpload, Download, Ellipsis, House, Languages, LoaderCircle, Lock, LogOut, Moon, PencilLine, Cloud, CloudAlert, Search, Settings as Cog, Sun, Undo2, WifiOff, Check, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Archive, BarChart3, Boxes, CloudOff, Link2, CloudUpload, Download, Ellipsis, House, Languages, LoaderCircle, Lock, LogOut, Moon, PencilLine, Cloud, CloudAlert, Search, Settings as Cog, Sun, Undo2, WifiOff, Check, TriangleAlert, type LucideIcon } from 'lucide-react';
 import logo from './logo.png';
-import { S, dismissToast, emit, flush, go, goBack, logout, redo, sync, toasts, undo, useApp, type View } from './core/store';
+import { S, cloud, dismissToast, emit, flush, go, goBack, logout, redo, sync, toasts, undo, useApp, type View } from './core/store';
 import { L, getLang, setLang } from './core/i18n';
 import { Btn, DateBar, Modals, closeModal, cx, modalOpen, openModal, ModalHead } from './ui/kit';
 import { isDark, setTheme } from './ui/theme';
@@ -110,7 +110,7 @@ function SaveState() {
 }
 function SyncState() {
   if (S.sync === 'off') return null;
-  const m: Record<string, [string, LucideIcon, string]> = { idle: ['', Cloud, L('سحابي', 'Cloud')], ok: ['ok', Cloud, L('متزامن', 'Synced')], sync: ['', CloudUpload, L('يزامن', 'Syncing')], offline: ['warn', navigator.onLine ? CloudOff : WifiOff, L('دون اتصال', 'Offline')], err: ['bad', CloudAlert, L('خطأ مزامنة', 'Sync error')] };
+  const link = !!cloud.cfg?.link, m: Record<string, [string, LucideIcon, string]> = { paused: ['', WifiOff, L('بدون إنترنت', 'Internet off')], idle: ['', link ? Link2 : Cloud, link ? L('مرتبط', 'Linked') : L('سحابي', 'Cloud')], ok: ['ok', Cloud, L('متزامن', 'Synced')], sync: ['', CloudUpload, L('يزامن', 'Syncing')], offline: ['warn', navigator.onLine ? CloudOff : WifiOff, link && !cloud.cfg!.link!.local ? L('الكمبيوتر غير متصل', 'PC not reachable') : L('دون اتصال', 'Offline')], err: ['bad', CloudAlert, L('خطأ مزامنة', 'Sync error')] };
   const [c, I, l] = m[S.sync];
   return <button className={'state ' + c} title={S.syncErr || L('مزامنة الآن', 'Sync now')} onClick={() => void sync()}><I /><span>{l}{S.pending ? ` (${S.pending})` : ''}</span></button>;
 }
