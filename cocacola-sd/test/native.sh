@@ -2,7 +2,7 @@
 # Runs the tests inside the phone. Uses the debug build, which is removed afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/.."; OUT=$1; PKG=com.ccsd.stock.v3; mkdir -p "$OUT"
-adb install -r -t app/build/outputs/apk/debug/app-debug.apk; adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell settings put global hide_error_dialogs 1; adb install -r -t app/build/outputs/apk/debug/app-debug.apk; adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c; adb logcat -G 8M
 run() { adb shell am instrument -w "$@" $PKG.test/androidx.test.runner.AndroidJUnitRunner; }
 run | tee "$OUT/native.txt"; adb logcat -d -s CCSD-TEST | tee -a "$OUT/native.txt"

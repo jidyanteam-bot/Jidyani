@@ -6,7 +6,9 @@ shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 ui() { adb shell rm -f /sdcard/ui.xml; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml 2>/dev/null || true; }
 # centre of the Nth element whose line matches a pattern
 at() { ui | tr '>' '\n' | grep -E "$1" | sed -n "${2:-1}p" | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | awk 'NF==4{print int(($1+$3)/2), int(($2+$4)/2)}' || true; }
-tap() { local p=""; for _ in $(seq 20); do p=$(at "$1" "${2:-1}"); [ -n "$p" ] && break; sleep 1; done; [ -n "$p" ] || { shot fail; ui > "$OUT/fail.xml"; echo "not found: $1"; exit 1; }; adb shell input tap $p; sleep 1; }
+# closes the message that the emulator's own home screen hangs; the same message about this app stays and fails the test
+calm() { ui | grep -q 'text="[^"]*Launcher isn' || return 0; local c; c=$(at 'text="Close app"'); [ -z "$c" ] || adb shell input tap $c; }
+tap() { local p=""; for _ in $(seq 20); do p=$(at "$1" "${2:-1}"); [ -n "$p" ] && break; calm; sleep 1; done; [ -n "$p" ] || { shot fail; ui > "$OUT/fail.xml"; echo "not found: $1"; exit 1; }; adb shell input tap $p; sleep 1; }
 say() { adb shell input text "$1"; sleep 0.5; }
 
 adb shell settings put global hide_error_dialogs 1   # the emulator's own launcher sometimes hangs and covers the screen
