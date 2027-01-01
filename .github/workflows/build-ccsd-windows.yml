@@ -3,48 +3,83 @@ name: Build CocaCola SD for Windows
 on:
   push:
     branches: [ main, master ]
-    paths: [ 'desktop-ccsd/**', 'cocacola-sd/app/src/main/assets/index.html', '.github/workflows/build-ccsd-windows.yml' ]
+    paths: [ 'desktop-ccsd/**', 'ccsd-app/**', '.github/workflows/build-ccsd-windows.yml' ]
+  pull_request:
+    paths: [ 'desktop-ccsd/**', 'ccsd-app/**', '.github/workflows/build-ccsd-windows.yml' ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  APP_VERSION: 3.0.${{ github.run_number }}
 
 jobs:
   build:
     runs-on: windows-latest
     defaults:
       run:
+        shell: bash
         working-directory: desktop-ccsd
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-
-      # the Windows app uses exactly the same page as the Android app
-      - name: Copy app page
-        shell: bash
-        run: cp ../cocacola-sd/app/src/main/assets/index.html index.html
+          node-version: '22'
 
       - name: Install
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund && npm --prefix ../ccsd-app ci --no-audit --no-fund
+
+      - name: Build the page
+        run: npm run page
 
       - name: Build installer and portable .exe
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win nsis portable --x64 --publish never
+        run: |
+          npm version "$APP_VERSION" --no-git-tag-version --allow-same-version
+          npx electron-builder --win nsis portable --x64 --publish never
 
+      # Installs the last v1 release, enters data, updates it with the new installer and checks that the data is still there.
+      - name: Test on Windows, updating from v1.1.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHOTS: ${{ github.workspace }}/shots
+        run: |
+          mkdir -p "$SHOTS" old
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --no-save --no-audit --no-fund playwright@1.63.0
+          gh release download ccsd-win-v1.1.1 -R "$GITHUB_REPOSITORY" -p CocaCola-SD-Setup.exe -D old
+          ./old/CocaCola-SD-Setup.exe //S
+          EXE="$(find "$LOCALAPPDATA/Programs" -name 'CocaCola SD.exe' | head -1)"
+          echo "installed: $EXE"
+          OLD_ELECTRON="$EXE" APP_EXE="$EXE" SETUP="$PWD/dist/CocaCola-SD-Setup.exe" node test/smoke.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-screens
+          path: shots
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: CocaCola-SD-Windows
           path: desktop-ccsd/dist/*.exe
+          compression-level: 0
 
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
+  release:
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          tag_name: ccsd-win-v1.1.${{ github.run_number }}
-          name: CocaCola SD for Windows v1.1.${{ github.run_number }}
+          name: CocaCola-SD-Windows
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ccsd-win-v${{ env.APP_VERSION }}
+          name: CocaCola SD for Windows v${{ env.APP_VERSION }}
           files: |
-            desktop-ccsd/dist/CocaCola-SD-Setup.exe
-            desktop-ccsd/dist/CocaCola-SD-Portable.exe
+            CocaCola-SD-Setup.exe
+            CocaCola-SD-Portable.exe

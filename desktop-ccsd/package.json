@@ -1,18 +1,20 @@
 {
   "name": "cocacola-sd",
   "productName": "CocaCola SD",
-  "version": "1.1.0",
+  "version": "3.0.0",
   "description": "CocaCola SD — stock tracking & return variance",
   "author": "CocaCola SD",
   "main": "main.js",
   "private": true,
   "scripts": {
+    "page": "npm --prefix ../ccsd-app run build && node copy-page.js",
     "start": "electron .",
+    "test": "node test/smoke.mjs",
     "dist": "electron-builder --win nsis portable --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "^33.2.1",
-    "electron-builder": "^25.1.8"
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
   },
   "build": {
     "appId": "com.ccsd.stock.desktop",
@@ -22,8 +24,9 @@
     },
     "files": [
       "main.js",
-      "index.html",
-      "icon.png"
+      "preload.js",
+      "icon.png",
+      "app/**"
     ],
     "win": {
       "icon": "icon.ico"
@@ -36,10 +39,19 @@
       "createStartMenuShortcut": true,
       "shortcutName": "CocaCola SD",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "CocaCola-SD-Setup.${ext}"
+      "artifactName": "CocaCola-SD-Setup.${ext}",
+      "installerLanguages": [
+        "ar_SA",
+        "en_US"
+      ],
+      "displayLanguageSelector": false
     },
     "portable": {
       "artifactName": "CocaCola-SD-Portable.${ext}"
-    }
+    },
+    "electronLanguages": [
+      "en-US",
+      "ar"
+    ]
   }
 }

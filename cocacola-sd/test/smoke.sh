@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Installs the APK on a device or emulator, creates an account, types a value, restarts the app and checks it is still there.
+set -euo pipefail
+APK=$1; OUT=$2; PKG=com.ccsd.stock.v3; mkdir -p "$OUT"
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
+# centre of the Nth element whose line matches a pattern
+at() { ui | tr '>' '\n' | grep -E "$1" | sed -n "${2:-1}p" | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | awk 'NF==4{print int(($1+$3)/2), int(($2+$4)/2)}'; }
+tap() { local p=""; for _ in $(seq 20); do p=$(at "$1" "${2:-1}"); [ -n "$p" ] && break; sleep 1; done; [ -n "$p" ] || { shot fail; ui > "$OUT/fail.xml"; echo "not found: $1"; exit 1; }; adb shell input tap $p; sleep 1; }
+say() { adb shell input text "$1"; sleep 0.5; }
+
+adb install -r "$APK"
+adb logcat -c
+adb shell am start -W -n $PKG/com.ccsd.stock.MainActivity
+tap 'class="android.widget.EditText"' 1; shot 1-start; say samer
+for n in $(seq 2 "$(ui | tr '>' '\n' | grep -c 'class="android.widget.EditText"')"); do
+  if ui | tr '>' '\n' | grep 'class="android.widget.EditText"' | sed -n "${n}p" | grep -q 'password="true"'; then tap 'class="android.widget.EditText"' "$n"; say pass1234; fi
+done
+shot 2-form
+adb shell input keyevent 66; sleep 4; shot 3-home
+tap '(text|content-desc)="(إدخال|Enter|الإدخال|Entry)[^"]*"[^<]*class="android.widget.Button"|class="android.widget.Button"[^<]*(text|content-desc)="(إدخال|الإدخال)'
+sleep 2; tap 'class="android.widget.EditText"' 2; say 4321; shot 4-entry
+adb shell input keyevent 3; sleep 2                      # Home: the app must save on its own
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/com.ccsd.stock.MainActivity; sleep 5; shot 5-restart
+ui | tee "$OUT/restart.xml" | grep -q '4,\?321' || { echo 'the typed value was lost'; exit 1; }
+! adb logcat -d | grep -E "FATAL EXCEPTION|Uncaught" || { echo 'errors in the log'; exit 1; }
+echo "android smoke test passed"
