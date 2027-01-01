@@ -9,6 +9,7 @@ at() { ui | tr '>' '\n' | grep -E "$1" | sed -n "${2:-1}p" | sed -E 's/.*bounds=
 tap() { local p=""; for _ in $(seq 20); do p=$(at "$1" "${2:-1}"); [ -n "$p" ] && break; sleep 1; done; [ -n "$p" ] || { shot fail; ui > "$OUT/fail.xml"; echo "not found: $1"; exit 1; }; adb shell input tap $p; sleep 1; }
 say() { adb shell input text "$1"; sleep 0.5; }
 
+adb shell settings put global hide_error_dialogs 1   # the emulator's own launcher sometimes hangs and covers the screen
 adb install -r "$APK"
 adb logcat -c
 adb shell am start -W -n $PKG/com.ccsd.stock.MainActivity
@@ -46,5 +47,5 @@ sleep 2; tap 'class="android.widget.EditText"' 3; say 4444
 for _ in $(seq 15); do grep -q 'GOT 4444' "$OUT/hub.log" && break; sleep 1; done; shot 8-sent
 grep -q 'GOT 4444' "$OUT/hub.log" || { echo "the phone's value did not reach the PC"; exit 1; }
 echo "✓ direct link: both directions"
-! adb logcat -d | grep -E "FATAL EXCEPTION|Uncaught" || { echo 'errors in the log'; exit 1; }
+! adb logcat -d | grep -E "FATAL EXCEPTION|Uncaught|ANR in com\.ccsd" || { echo 'errors in the log'; exit 1; }
 echo "android smoke test passed"
