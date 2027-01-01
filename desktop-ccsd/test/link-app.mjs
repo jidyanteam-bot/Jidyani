@@ -7,7 +7,7 @@ const start = async who => { const app = await _electron.launch({ executablePath
 const entry = async p => { await p.keyboard.press('Control+2'); await p.waitForSelector('.chips'); if (!await p.locator('.gridwrap').count()) await p.locator('.bar .seg button').first().click(); await p.waitForSelector('.gridwrap'); };
 const cell = (p, r, c) => p.locator(`[data-cell="${r}:${c}"]`), type = async (p, r, c, v) => { await cell(p, r, c).click(); await p.keyboard.type(v); await p.keyboard.press('Enter'); };
 const sees = (p, r, c, v, ms = 6000) => p.waitForFunction(([k, x]) => document.querySelector(`[data-cell="${k}"]`)?.value === x, [`${r}:${c}`, v], { timeout: ms });
-const settings = async p => { await p.keyboard.press('Control+7'); await p.locator('.subnav button').nth(1).click(); };
+const settings = async p => { await p.keyboard.press('Control+8'); await p.locator('.subnav button').nth(1).click(); };
 let pc, ph, code;
 try {
   [pc, ph] = await Promise.all([start('pc'), start('phone')]);
@@ -18,7 +18,7 @@ try {
     const { linkCode } = { linkCode: i => 'CCSD2:' + Buffer.from(JSON.stringify({ i: i.link.id, k: i.link.key, h: ['127.0.0.1', ...i.link.hosts], p: i.link.port, n: i.name })).toString('base64') }; code = linkCode(await pc.page.evaluate(() => window.desktop.linkHost('info')));
   });
   await step('phone: scan code, sign in with the PC account, data is there', async () => {
-    await ph.page.getByText('ربط بالكمبيوتر أو بالسيرفر').click(); await ph.page.fill('[name=code]', code); await ph.page.click('[type=submit]'); await ph.page.fill('[name=u]', 'samer'); await ph.page.fill('[name=p]', 'pass1234'); await ph.page.click('[type=submit]'); await ph.page.waitForSelector('.shell');
+    await ph.page.getByText('ربط بجهاز آخر أو بالسيرفر').click(); await ph.page.fill('[name=code]', code); await ph.page.click('[type=submit]'); await ph.page.fill('[name=u]', 'samer'); await ph.page.fill('[name=p]', 'pass1234'); await ph.page.click('[type=submit]'); await ph.page.waitForSelector('.shell');
     await entry(ph.page); await sees(ph.page, 0, 0, '500');
   });
   await entry(pc.page);

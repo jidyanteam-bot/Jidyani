@@ -116,10 +116,10 @@ export const linkCode = (l: LinkCfg, name: string) => 'CCSD2:' + b64utf8(JSON.st
 
 export function authErr(e: unknown): string {
   const c = String((e as Coded)?.code || (e as Error)?.message || '');
-  if (isNet(e) && viaLink) return L('تعذر الوصول إلى الكمبيوتر. تأكد أن تطبيق ويندوز مفتوح وأن الجهازين على الشبكة نفسها. عملك محفوظ هنا ويُرسل عند عودة الاتصال', 'The PC cannot be reached. Check that the Windows app is open and both devices are on the same network. Your work is saved here and will be sent when it is back');
+  if (isNet(e) && viaLink) return L('تعذر الوصول إلى الجهاز الرئيسي. تأكد أن التطبيق مفتوح عليه وأن الجهازين على الشبكة نفسها. عملك محفوظ هنا ويُرسل عند عودة الاتصال', 'The main device cannot be reached. Check that the app is open on it and both devices are on the same network. Your work is saved here and will be sent when it is back');
   if (isNet(e) && !netOn()) return L('العمل بالإنترنت متوقف من الإعدادات', 'Internet use is turned off in Settings');
-  if (/LINK_KEY/.test(c)) return L('أُلغي رمز هذا الجهاز من الكمبيوتر. افصله ثم امسح الرمز الجديد', 'This device’s code was cancelled on the PC. Disconnect, then scan the new code');
-  if (/LINK_SIGNUP/.test(c)) return L('هذا المستخدم غير موجود على الكمبيوتر. أضفه هناك أولاً من الإعدادات ← المستخدمون', 'This user does not exist on the PC. Add it there first in Settings → Users');
+  if (/LINK_KEY/.test(c)) return L('أُلغي رمز هذا الجهاز من الجهاز الرئيسي. افصله ثم امسح الرمز الجديد', 'This device’s code was cancelled on the main device. Disconnect, then scan the new code');
+  if (/LINK_SIGNUP/.test(c)) return L('هذا المستخدم غير موجود على الجهاز الرئيسي. أضفه هناك أولاً من الإعدادات ← المستخدمون', 'This user does not exist on the main device. Add it there first in Settings → Users');
   if (/USER_DISABLED/.test(c)) return L('هذا الحساب موقوف', 'This account is disabled');
   if (/CLOCK/.test(c)) return L('تاريخ هذا الجهاز غير صحيح. اضبطه ثم أعد المحاولة', 'The date on this device is wrong. Set it and try again');
   if (isNet(e)) return L('لا يوجد اتصال بالإنترنت', 'No internet connection');

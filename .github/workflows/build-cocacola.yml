@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  APP_VERSION: 3.0.${{ github.run_number }}
+  APP_VERSION: 3.1.${{ github.run_number }}
 
 jobs:
   page:
@@ -29,7 +29,9 @@ jobs:
       - run: npm run typecheck && npm test
       - run: npm run build
       - name: End-to-end test
-        run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium && npm run e2e
+        run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium 
+      - run: npm run e2e
+      - run: node test/phone.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: page
@@ -63,12 +65,19 @@ jobs:
           if [ -n "$DDF_KEYSTORE" ]; then echo "$DDF_KEYSTORE" | base64 -d > app/ddf-stock.jks; echo "signed=true" >> "$GITHUB_OUTPUT"
           else echo "::warning::No DDF_KEYSTORE secret. This APK is for testing only and will not be released."; fi
 
+      - uses: actions/cache@v4
+        with:
+          path: cocacola-sd/app/ai
+          key: ai-${{ hashFiles('cocacola-sd/fetch.sh') }}
+      - name: Speech engine and model
+        run: bash cocacola-sd/fetch.sh
+
       - name: Build APK
         working-directory: cocacola-sd
         env:
           DDF_KEYSTORE_PASSWORD: ${{ secrets.DDF_KEYSTORE_PASSWORD }}
         run: |
-          VERSION_CODE=$((30000 + GITHUB_RUN_NUMBER)) gradle assembleRelease lintRelease --no-daemon
+          VERSION_CODE=$((30000 + GITHUB_RUN_NUMBER)) gradle assembleRelease lintRelease assembleDebug assembleDebugAndroidTest --no-daemon
           cp app/build/outputs/apk/release/app-release.apk CocaCola-SD.apk
 
       - uses: actions/upload-artifact@v4
@@ -87,7 +96,11 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          script: bash cocacola-sd/test/smoke.sh cocacola-sd/CocaCola-SD.apk shots
+          ram-size: 4096M
+          disk-size: 8G
+          script: |
+            bash cocacola-sd/test/native.sh shots
+            bash cocacola-sd/test/smoke.sh cocacola-sd/CocaCola-SD.apk shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

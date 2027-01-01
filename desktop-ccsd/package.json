@@ -1,7 +1,7 @@
 {
   "name": "cocacola-sd",
   "productName": "CocaCola SD",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "CocaCola SD — stock tracking & return variance",
   "author": "CocaCola SD",
   "main": "main.js",

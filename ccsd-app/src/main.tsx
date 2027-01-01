@@ -11,9 +11,10 @@ import '@fontsource-variable/readex-pro/wght.css';
 import './style.css';
 import { applyLang } from './core/i18n';
 import { init } from './core/store';
+import { startHealth } from './core/health';
 import { applyTheme } from './ui/theme';
 import { App } from './App';
 
 applyLang(); applyTheme();
 createRoot(document.getElementById('root')!).render(<App />);
-void init();
+void init(); void startHealth();

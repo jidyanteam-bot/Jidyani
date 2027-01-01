@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, Eraser, FileDown, FileUp, LayoutGrid, MoreVertical, Redo2, Search, Table2, Trash2, Undo2, X } from 'lucide-react';
+import { ClipboardPaste, Copy, Eraser, FileDown, FileUp, LayoutGrid, Mic, MoreVertical, ScanBarcode, ScanText, Redo2, Search, Table2, Trash2, Undo2, X } from 'lucide-react';
 import { S, carryForward, clearSku, commit, dayOf, deleteDay, edit, emit, filledDays, redo, toast, type as typeCell, undo, useApp } from '../core/store';
 import { G5, activeProducts, calcDay, calcG5, calcSku, rowHas, type Calc } from '../core/calc';
 import { L } from '../core/i18n';
@@ -7,7 +7,8 @@ import { N, blank, fmtq, latinDigits, longDate, parseImported, parseNum, pct, sg
 import type { Change, Num, Row } from '../core/types';
 import { Btn, Card, Empty, ModalHead, Seg, Tag, catColor, catName, closeModal, confirm, cx, openModal, type Tone } from '../ui/kit';
 import { importTemplate, savedToast, templateBytes } from '../core/reports';
-import { saveFile } from '../core/platform';
+import { canHear, canRead, saveFile } from '../core/platform';
+import { NewCode, ScanCode, SheetReader, Voice } from './Input';
 import { REP } from './Home';
 import { G5Table } from './Returns';
 
@@ -88,7 +89,7 @@ export function Entry() {
   const [wide, setWide] = useState(innerWidth >= 860), [pref, setPref] = useState(localStorage.getItem('ccsd_entry'));
   useEffect(() => { const f = () => setWide(innerWidth >= 860); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
   const grid = pref ? pref === 'grid' : wide, setMode = (m: string) => { localStorage.setItem('ccsd_entry', m); setPref(m); };
-  const prods = activeProducts().filter(p => !q || (p.name + ' ' + p.cat + ' ' + p.code).toLowerCase().includes(q.toLowerCase()));
+  const prods = activeProducts().filter(p => !q || [p.name, p.cat, p.code, p.barcode, p.sap].join(' ').toLowerCase().includes(q.toLowerCase()));
   // usual value per field (median of up to 14 earlier days) — flags slips such as an extra zero
   const usual = useMemo(() => {
     const h = filledDays().filter(d => d.date < S.date).slice(-14), m = new Map<string, number>();
@@ -105,6 +106,8 @@ export function Entry() {
     }));
     const n = edit(ch); toast(L(`لُصقت ${n} قيمة`, `Pasted ${n} values`) + (bad ? L(`، وتُجوهلت ${bad}`, `, skipped ${bad}`) : ''), n ? [[L('تراجع', 'Undo'), undo]] : undefined);
   });
+  const open = (p: { code: string; name: string }) => { setQ(p.name); setTimeout(() => focusCell(0, 0), 60); };
+  const scan = () => openModal(<ScanCode onCode={cs => { closeModal(); const p = activeProducts().find(x => x.barcode && cs.includes(x.barcode)); if (p) open(p); else openModal(<NewCode code={cs[0]} onPick={open} />); }} />);
   const done = (s: Sec) => s.id === 'g5' ? (calcG5(day).has ? 1 : 0) : prods.filter(p => s.cols.some(c => !blank(get(day.data[p.code], c)))).length;
   const { t, rows } = calcDay(day), tot = (c: Col) => prods.reduce((a, p) => a + N(get(day.data[p.code], c)), 0), vis = rows.filter(x => prods.includes(x.p));
   const Item = grid ? GridRow : SkuCard, item = (p: (typeof prods)[0], r: number) => <Item key={p.code} p={p} row={day.data[p.code]} r={r} sec={sec} date={S.date} usual={usual} cfg={S.cfg.updatedAt ?? 0} onPaste={paste.current} />;
@@ -112,8 +115,10 @@ export function Entry() {
   return <div className="entry">
     <div className="chips" role="tablist">{secs.map(s => { const n = done(s); return <button key={s.id} role="tab" aria-selected={s.id === sec.id} onClick={() => { S.sec = s.id; emit(); }}>{s.t}{n > 0 && <i className="num">{s.id === 'g5' ? '✓' : n}</i>}</button>; })}</div>
     <div className="bar">
-      {sec.id !== 'g5' && <label className="search"><Search /><input value={q} onChange={e => setQ(e.target.value)} placeholder={L('بحث عن صنف أو مجموعة', 'Search SKU or group')} />{q && <button aria-label={L('مسح البحث', 'Clear search')} onClick={() => setQ('')}><X /></button>}</label>}
+      {sec.id !== 'g5' && <label className="search"><Search /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && prods.length) { e.preventDefault(); focusCell(0, 0); } }} /* a USB barcode scanner types the code and Enter */ placeholder={L('بحث باسم أو باركود', 'Search name or barcode')} />{q && <button aria-label={L('مسح البحث', 'Clear search')} onClick={() => setQ('')}><X /></button>}</label>}
       <div className="grow" />
+      {sec.id !== 'g5' && canHear() && <Btn icon={Mic} kind="pri" onClick={() => openModal(<Voice title={sec.t} cols={sec.cols} />)}>{L('بالصوت', 'Voice')}</Btn>}
+      {sec.id !== 'g5' && canRead() && <><Btn icon={ScanBarcode} aria-label={L('مسح باركود', 'Scan a barcode')} onClick={scan} /><Btn icon={ScanText} aria-label={L('قراءة تقرير مطبوع', 'Read a printed report')} onClick={() => openModal(<SheetReader field={sec.cols[0].f} />, true)} /></>}
       <Btn icon={Undo2} aria-label={L('تراجع', 'Undo')} title={L('تراجع (Ctrl+Z)', 'Undo (Ctrl+Z)')} disabled={!S.hist.length} onClick={() => void undo()} /><Btn icon={Redo2} aria-label={L('إعادة', 'Redo')} title={L('إعادة (Ctrl+Y)', 'Redo (Ctrl+Y)')} disabled={!S.redo.length} onClick={() => void redo()} />
       {sec.id !== 'g5' && <Seg label={L('طريقة العرض', 'View')} value={grid ? 'grid' : 'cards'} onChange={setMode} options={[['grid', <Table2 key="g" aria-label={L('جدول', 'Grid')} />], ['cards', <LayoutGrid key="c" aria-label={L('بطاقات', 'Cards')} />]]} />}
       <Btn icon={MoreVertical} aria-label={L('خيارات اليوم', 'Day options')} onClick={() => openModal(<DayMenu />)} />

@@ -31,11 +31,11 @@ export function Auth() {
     <form className="auth-form" onSubmit={submit} key={mode}>
       <div className="row"><h2>{{ login: L('تسجيل الدخول', 'Sign in'), setup: L('إنشاء حساب المدير', 'Create the admin account'), connect: L('ربط بجهاز آخر', 'Link to another device') }[mode]}</h2><Btn onClick={toggleLang}>{L('English', 'العربية')}</Btn></div>
       {mode === 'connect' ? <>
-        <p className="mut">{L('افتح على الكمبيوتر: الإعدادات ← المزامنة، ثم امسح الرمز الظاهر أو الصق نصه. يعمل الربط المباشر بدون إنترنت.', 'On the PC open Settings → Sync, then scan the code shown there or paste its text. The direct link works without internet.')}</p>
+        <p className="mut">{L('افتح على الجهاز الآخر: الإعدادات ← المزامنة، ثم امسح الرمز الظاهر أو الصق نصه. يعمل الربط المباشر بدون إنترنت.', 'On the other device open Settings → Sync, then scan the code shown there or paste its text. The direct link works without internet.')}</p>
         <Scanner onCode={t => run(async () => { const c = parseCloudInput(t); if (!c) throw new Error(L('هذا ليس رمز ربط', 'That is not a connection code')); await setCloud(c); setMode('login'); })} />
         <Field label={L('رمز الربط', 'Connection code')}><textarea name="code" dir="ltr" placeholder="CCSD…" rows={3} /></Field>
       </> : <>
-        {cloud.on() && <p className="note ok">{cloud.cfg!.link ? L('مرتبط بالكمبيوتر. ادخل بالحساب نفسه المستخدم عليه', 'Linked to the PC. Use the same account as on the PC') : L('هذا الجهاز مرتبط بقاعدة بيانات الشركة', 'This device is connected to the company database')}</p>}
+        {cloud.on() && <p className="note ok">{cloud.cfg!.link ? L('مرتبط بالجهاز الرئيسي. ادخل بالحساب نفسه المستخدم عليه', 'Linked to the main device. Use the same account as on it') : L('هذا الجهاز مرتبط بقاعدة بيانات الشركة', 'This device is connected to the company database')}</p>}
         <Field label={L('اسم المستخدم', 'Username')}><input name="u" autoComplete="username" autoCapitalize="none" spellCheck={false} dir="ltr" required autoFocus /></Field>
         {mode === 'setup' && <Field label={L('الاسم الكامل (اختياري)', 'Full name (optional)')}><input name="n" /></Field>}
         <Field label={L('كلمة المرور', 'Password')}><Password name="p" required autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} /></Field>
@@ -46,7 +46,7 @@ export function Auth() {
       <Btn kind="pri" type="submit" disabled={busy}>{{ login: L('دخول', 'Sign in'), setup: L('إنشاء الحساب', 'Create account'), connect: L('ربط الجهاز', 'Connect device') }[mode]}</Btn>
       <div className="alt">
         {mode === 'connect' ? <button type="button" onClick={() => setMode(fresh ? 'setup' : 'login')}><ArrowLeft className="flip" />{L('رجوع', 'Back')}</button>
-          : !cloud.on() && <button type="button" onClick={() => setMode('connect')}><Link2 />{L('ربط بالكمبيوتر أو بالسيرفر', 'Link to the PC or the server')}</button>}
+          : !cloud.on() && <button type="button" onClick={() => setMode('connect')}><Link2 />{L('ربط بجهاز آخر أو بالسيرفر', 'Link to another device or the server')}</button>}
         {mode === 'setup' && !S.users.length && <><button type="button" onClick={() => file.current!.click()}><Upload />{L('استعادة من نسخة احتياطية', 'Restore from a backup')}</button>
           <input ref={file} type="file" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(async () => { const n = await restoreBackup(await f.text()); toast(L(`استُعيد ${n} يوم. سجّل الدخول بحسابك السابق`, `Restored ${n} days. Sign in with your previous account`)); if (S.users.length) setMode('login'); }); }} /></>}
         {mode !== 'connect' && cloud.on() && !S.users.length && <button type="button" onClick={() => void disconnectCloud().then(() => setMode('setup'))}><ArrowLeft className="flip" />{L('إلغاء الربط', 'Cancel the link')}</button>}

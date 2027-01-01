@@ -20,8 +20,11 @@ import android.os.CancellationSignal;
 import android.os.Environment;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
+import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
@@ -40,6 +43,7 @@ import android.widget.FrameLayout;
 import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -58,6 +62,7 @@ public class MainActivity extends Activity {
 
     private static final int FILE_CHOOSER = 1001;
     private static final int CAMERA = 1002;
+    private static final int ASKED = 1003;
     private static final int KEEP_BACKUPS = 30;
     private static final String PAGE = "file:///android_asset/index.html";
 
@@ -67,6 +72,8 @@ public class MainActivity extends Activity {
     private PermissionRequest cameraRequest;
     private final ExecutorService network = Executors.newCachedThreadPool();
     private final Map<Integer, String> answers = new ConcurrentHashMap<>();
+    private final Map<String, Runnable> asked = new ConcurrentHashMap<>();
+    private Speech speech;
     private volatile Uri lastUri;
     private volatile String lastMime;
 
@@ -85,6 +92,20 @@ public class MainActivity extends Activity {
         }
         createWeb();
         applyBars(getPreferences(MODE_PRIVATE).getBoolean("dark", false));
+        speech = new Speech(this);
+        Hub hub = Hub.get(this);
+        hub.onChange = () -> runOnUiThread(() -> js("window.__hub&&window.__hub()"));
+        if (hub.enabled()) HubService.start(this);
+        Daily.schedule(this);
+    }
+
+    /** Asks for a permission the first time it is needed, then continues with or without it. */
+    private void ask(String permission, Runnable then) {
+        runOnUiThread(() -> {
+            if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) { then.run(); return; }
+            asked.put(permission, then);
+            requestPermissions(new String[]{permission}, ASKED);
+        });
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -147,6 +168,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == ASKED) for (String p : permissions) { Runnable r = asked.remove(p); if (r != null) r.run(); }
         if (code != CAMERA || cameraRequest == null) return;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) cameraRequest.grant(cameraRequest.getResources());
         else cameraRequest.deny();
@@ -166,11 +188,20 @@ public class MainActivity extends Activity {
     protected void onPause() {
         // the last typed value is written to the database before the app goes to the background
         js("window.flushSave&&window.flushSave()");
+        network.execute(speech::stop);
         super.onPause();
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN && !network.isShutdown()) network.execute(speech::release);
+    }
+
+    @Override
     protected void onDestroy() {
+        speech.stop();
+        Hub.get(this).onChange = () -> { };
         network.shutdownNow();
         root.removeAllViews();
         web.destroy();
@@ -354,6 +385,81 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> js("window.__link&&window.__link(" + id + ")"));
             });
         }
+
+        /** Longer work, answered like link(): the hub on this phone, reading a photo, the microphone. */
+        @JavascriptInterface
+        public void call(int id, String op, String arg) {
+            network.execute(() -> {
+                String a;
+                try { a = work(op, arg); } catch (Exception e) { Log.w("CCSD", op, e); a = failure(e); }
+                done(id, a);
+            });
+        }
+
+        private String failure(Exception e) {
+            try { return new JSONObject().put("err", String.valueOf(e.getMessage())).toString(); } catch (JSONException x) { return "{\"err\":\"?\"}"; }
+        }
+
+        private void done(int id, String a) {
+            answers.put(id, a);
+            runOnUiThread(() -> js("window.__link&&window.__link(" + id + ")"));
+        }
+
+        private String work(String op, String arg) throws Exception {
+            Hub hub = Hub.get(MainActivity.this);
+            Object v = JSONObject.NULL;
+            switch (op) {
+                case "hub": return hub.answer(new JSONObject(arg), true);
+                case "hubStart":
+                    hub.start();
+                    HubService.start(MainActivity.this);
+                    if (Build.VERSION.SDK_INT >= 33) ask(Manifest.permission.POST_NOTIFICATIONS, () -> HubService.start(MainActivity.this)); // the "running" notice
+                    v = hub.info();
+                    break;
+                case "hubStop": hub.stop(); stopService(new Intent(MainActivity.this, HubService.class)); break;
+                case "hubRotate": hub.rotate(); v = hub.info(); break;
+                case "hubInfo": v = hub.info(); break;
+                case "read": v = Vision.read(Base64.decode(arg, Base64.DEFAULT)); break;
+                case "codes": v = Vision.codes(Base64.decode(arg, Base64.DEFAULT)); break;
+                default: throw new IllegalArgumentException(op);
+            }
+            return new JSONObject().put("v", v).toString();
+        }
+
+        /** Starts listening. Everything heard arrives in window.__voice(type, text). */
+        @JavascriptInterface
+        public void voice(boolean on) {
+            if (!on) { network.execute(speech::stop); return; }
+            ask(Manifest.permission.RECORD_AUDIO, () -> {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { js("window.__voice&&window.__voice('denied','')"); return; }
+                network.execute(() -> speech.start((type, text) -> runOnUiThread(() -> js("window.__voice&&window.__voice('" + type + "'," + JSONObject.quote(text) + ")"))));
+            });
+        }
+
+        /** What the widget and the reminder show. */
+        @JavascriptInterface
+        public void status(String json) { Daily.report(MainActivity.this, json); }
+
+        @JavascriptInterface
+        public String reminder() { return Daily.time(MainActivity.this); }
+
+        @JavascriptInterface
+        public void setReminder(String hhmm) {
+            Daily.setTime(MainActivity.this, hhmm);
+            if (!hhmm.isEmpty() && Build.VERSION.SDK_INT >= 33) ask(Manifest.permission.POST_NOTIFICATIONS, () -> { });
+        }
+
+        /** The system's own question: may this app keep working while the screen is off? */
+        @SuppressLint("BatteryLife")
+        @JavascriptInterface
+        public void allowBackground() {
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { /* not offered on this phone */ }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean backgroundAllowed() { return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()); }
 
         @JavascriptInterface
         public String linkTake(int id) {

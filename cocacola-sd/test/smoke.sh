@@ -33,7 +33,7 @@ node "$(dirname "$0")/hub.js" > "$OUT/hub.log" 2>&1 & HUB=$!; trap 'kill $HUB 2>
 for _ in $(seq 20); do grep -q '^CODE ' "$OUT/hub.log" && break; sleep 0.5; done
 CODE=$(sed -n 's/^CODE //p' "$OUT/hub.log")
 adb shell pm clear $PKG; adb shell am start -W -n $PKG/com.ccsd.stock.MainActivity
-tap 'text="(ربط بالكمبيوتر أو بالسيرفر|Link to the PC or the server)"'
+tap 'text="(ربط بجهاز آخر أو بالسيرفر|Link to another device or the server)"'
 tap 'class="android.widget.EditText"' 1; for ((i = 0; i < ${#CODE}; i += 30)); do say "'${CODE:i:30}'"; sleep 1; done   # a long text typed at once loses its end
 ok=; for _ in $(seq 15); do ui | grep -qF "$CODE" && { ok=1; break; }; sleep 1; done
 [ -n "$ok" ] || { shot fail; echo "the code was not typed completely"; exit 1; }

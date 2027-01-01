@@ -108,7 +108,7 @@ final class Link {
     }
 
     /** Home and office networks, plus 100.64/10 which private VPNs use. */
-    private static boolean isPrivate(byte[] p) {
+    static boolean isPrivate(byte[] p) {
         if (p.length != 4) return false;
         int a = p[0] & 255, b = p[1] & 255;
         return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b < 32) || (a == 169 && b == 254) || (a == 100 && b >= 64 && b < 128);

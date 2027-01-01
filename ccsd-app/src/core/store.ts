@@ -7,13 +7,13 @@ import { DEF_CFG, activeProducts, calcDay, calcSku, dayHas, daySummary, rowHas, 
 import { mergeDay, setCell } from './merge';
 import { Firebase, authErr, isConflict, isNet, netOn, type CloudCfg, type SyncState } from './cloud';
 import { hashPw, rndSalt } from './crypto';
-import { APP_VERSION, autoBackup, desktop, hasAutoBackup } from './platform';
+import { APP_VERSION, autoBackup, hasAutoBackup, hub } from './platform';
 import type { Cfg, Change, Day, Hist, LogRow, Month, Num, Product, Row, Trash, User } from './types';
 import seed from './seed.json';
 
 /** Full daily detail is kept this long (v1 kept 31 days), monthly summaries for three years. */
 export const KEEP_DAYS = 400, KEEP_MONTHS = 36, TRASH_DAYS = 30;
-export type View = 'home' | 'entry' | 'returns' | 'analytics' | 'products' | 'product' | 'archive' | 'settings';
+export type View = 'home' | 'entry' | 'returns' | 'analytics' | 'products' | 'product' | 'archive' | 'settings' | 'causes';
 interface Dirty { c: string; id: string; sub?: string; key?: string; n?: number }
 
 export const S = {
@@ -199,7 +199,7 @@ export function summarise(month: string, prev: Month | undefined, days: Map<stri
   m.closePhys = daily[m.lastDate!].P; m.closeBook = daily[m.lastDate!].O;
   return m;
 }
-async function rebuildMonths(months: Iterable<string>, quiet = false) {
+export async function rebuildMonths(months: Iterable<string>, quiet = false) {
   const q: Dirty[] = [];
   for (const k of new Set(months)) {
     const prev = S.months.get(k), m = summarise(k, prev, S.days);
@@ -302,20 +302,26 @@ export function setNet(on: boolean) {
 export async function markAllDirty() {
   await queue([...[...S.days.keys()].map(id => ({ c: 'days', id })), ...[...S.months.keys()].map(id => ({ c: 'months', id })), ...S.products.map(p => ({ c: 'products', id: p.code })), ...(await DB.all<User>('users')).map(u => ({ c: 'users', id: u.username })), { c: 'config', id: 'main' }]);
 }
+/* for the self-repair in health.ts */
+export const inner = {
+  dirty: () => dirty, unsaved, queue,
+  async dropDirty(keys: string[]) { dirty = dirty.filter(x => !keys.includes(keyOf(x))); S.pending = dirty.length; await DB.setMeta('dirty', dirty); },
+  async replaceDay(d: Day) { S.days.set(d.date, d); S.dataV++; await DB.put('days', d); touched.add(d.date.slice(0, 7)); },
+};
 export async function setCloud(c: CloudCfg) {
   cloud.cfg = c; await DB.setMeta('cloud', c); S.lastSync = 0; await DB.setMeta('lastSync', 0);   // a new place: fetch everything once
   S.sync = cloud.active() ? 'idle' : 'paused'; emit();
 }
-/** Windows: this PC becomes the meeting point for the phones on the same network. */
+/** Windows or Android: this device becomes the meeting point for the phones on the same network. */
 export async function startLink() {
-  const d = desktop()!, i = await d.linkHost('start'); if (!i) throw new Error(L('تعذر تشغيل الربط', 'Could not start the link'));
+  const d = hub()!, i = await d.linkHost('start'); if (!i) throw new Error(L('تعذر تشغيل الربط', 'Could not start the link'));
   await DB.setMeta('dirty', dirty = []); cloud.tok = null; cloud.cfg = { apiKey: 'link', projectId: i.name, link: { ...i.link, local: true } };
   await cloud.enrol(S.user!.username, await DB.all<User>('users'));
   await setCloud({ apiKey: 'link', projectId: i.name, link: { id: i.link.id, key: '', hosts: [], port: 0, local: true } });
   await markAllDirty(); await sync(true); void log(L('تشغيل الربط المباشر', 'Direct link started'));
 }
 export async function disconnectCloud() {
-  if (cloud.cfg?.link?.local) await desktop()?.linkHost('stop');
+  if (cloud.cfg?.link?.local) await hub()?.linkHost('stop');
   await DB.delAll('meta', ['cloud', 'token', 'dirty']); cloud.cfg = null; cloud.tok = null; dirty = []; S.pending = 0; S.sync = 'off'; emit();
 }
 /** Admin: creates/joins the Firebase project and uploads everything. */
@@ -482,7 +488,7 @@ export async function init() {
   for (const m of months) S.months.set(m.month, m);
   cloud.cfg = (await DB.meta<CloudCfg>('cloud')) ?? null; cloud.tok = (await DB.meta<any>('token')) ?? null;
   S.lastSync = (await DB.meta<number>('lastSync')) || 0; dirty = (await DB.meta<Dirty[]>('dirty')) || []; S.pending = dirty.length; S.sync = !cloud.on() ? 'off' : cloud.active() ? 'idle' : 'paused';
-  desktop()?.onLink?.(() => { if (cloud.cfg?.link?.local) syncSoon(300); });
+  hub()?.onLink(() => { if (cloud.cfg?.link?.local) syncSoon(300); });
   await rebuildMonths([...S.days.keys()].map(d => d.slice(0, 7))); await retention();
 
   setInterval(() => { if (S.user && (cloud.cfg?.link || navigator.onLine !== false)) void sync(); }, 60000);

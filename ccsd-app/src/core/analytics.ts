@@ -101,7 +101,7 @@ export function anomalies(all: Day[]): Anomaly[] {
   return out.sort((a, b) => b.z - a.z);
 }
 
-export interface Insight { tone: 'bad' | 'warn' | 'ok' | 'info'; text: string; sub?: string; sku?: string; to?: 'entry' | 'returns' | 'analytics'; sec?: string }
+export interface Insight { tone: 'bad' | 'warn' | 'ok' | 'info'; text: string; sub?: string; sku?: string; to?: 'entry' | 'returns' | 'analytics' | 'causes'; sec?: string }
 /** Plain-language findings for one day, most urgent first. */
 export function insights(date: string): Insight[] {
   const day = S.days.get(date), { rows, t } = calcDay(day), out: Insight[] = [];

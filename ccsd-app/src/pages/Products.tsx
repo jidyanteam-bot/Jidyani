@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ArrowRight, Pencil, Plus, Search } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { ArrowRight, Pencil, Plus, ScanBarcode, Search } from 'lucide-react';
 import { S, dayOf, filledDays, go, goBack, isAdmin, saveProduct, useApp } from '../core/store';
 import { activeProducts, calcDay, calcSku } from '../core/calc';
 import { analyse } from '../core/analytics';
@@ -10,13 +10,15 @@ import { ForecastChart, Line, Waterfall } from '../ui/Chart';
 import { REP, openSku } from './Home';
 import { fcNames, fcNote } from './Analytics';
 import { Var } from './Returns';
+import { canRead } from '../core/platform';
+import { ScanCode } from './Input';
 import type { Product as P } from '../core/types';
 
 export function Products() {
   useApp();
   const [q, setQ] = useState(''), [cat, setCat] = useState(''), [off, setOff] = useState(false), R = REP();
   const a = useMemo(() => analyse(S.date, 30), [S.dataV, S.date]), day = dayOf(), cats = [...new Set(S.products.map(p => p.cat))];
-  const list = a.stats.filter(s => (!cat || s.p.cat === cat) && (s.p.name + s.p.code).toLowerCase().includes(q.toLowerCase())), idle = S.products.filter(p => !p.active);
+  const list = a.stats.filter(s => (!cat || s.p.cat === cat) && [s.p.name, s.p.code, s.p.barcode, s.p.sap].join(' ').toLowerCase().includes(q.toLowerCase())), idle = S.products.filter(p => !p.active);
   return <div className="stack">
     <div className="bar"><label className="search"><Search /><input value={q} onChange={e => setQ(e.target.value)} placeholder={L('اسم الصنف أو الكود', 'SKU name or code')} /></label>
       <select aria-label={L('المجموعة', 'Group')} value={cat} onChange={e => setCat(e.target.value)}><option value="">{L('كل المجموعات', 'All groups')}</option>{cats.map(c => <option key={c} value={c}>{catName(c)}</option>)}</select><div className="grow" />
@@ -30,12 +32,13 @@ export function Products() {
 
 export function EditProduct({ p }: { p?: P }) {
   const nextCode = () => { let n = S.products.length + 1; while (S.products.some(x => x.code === 'CC' + String(n).padStart(2, '0'))) n++; return 'CC' + String(n).padStart(2, '0'); };
-  const [err, setErr] = useState(''), d = p ?? { code: nextCode(), name: '', cat: 'CSD', unit: 'CASE', active: true, order: Math.max(0, ...S.products.map(x => x.order)) + 1 };
-  return <form onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget), g = (k: string) => String(f.get(k) ?? '').trim(); try { await saveProduct({ ...d, code: p?.code ?? g('code'), name: g('name'), cat: g('cat') || 'Other', unit: g('unit'), note: g('note') || undefined, order: Number(g('order')) || 0, active: !!f.get('active') }, !p); closeModal(); } catch (x) { setErr((x as Error).message); } }}>
+  const bar = useRef<HTMLInputElement>(null), [err, setErr] = useState(''), d = p ?? { code: nextCode(), name: '', cat: 'CSD', unit: 'CASE', active: true, order: Math.max(0, ...S.products.map(x => x.order)) + 1 };
+  return <form onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget), g = (k: string) => String(f.get(k) ?? '').trim(); try { await saveProduct({ ...d, code: p?.code ?? g('code'), name: g('name'), cat: g('cat') || 'Other', unit: g('unit'), note: g('note') || undefined, barcode: g('barcode') || undefined, sap: g('sap') || undefined, order: Number(g('order')) || 0, active: !!f.get('active') }, !p); closeModal(); } catch (x) { setErr((x as Error).message); } }}>
     <ModalHead title={p ? L('تعديل الصنف', 'Edit SKU') : L('صنف جديد', 'New SKU')} />
     <div className="two"><Field label={L('الكود', 'Code')}><input name="code" defaultValue={d.code} disabled={!!p} dir="ltr" required /></Field><Field label={L('الترتيب', 'Order')}><input name="order" type="number" defaultValue={d.order} dir="ltr" /></Field></div>
     <Field label={L('الوصف', 'Description')}><input name="name" defaultValue={d.name} dir="ltr" required autoFocus /></Field>
     <div className="two"><Field label={L('المجموعة', 'Group')}><input name="cat" list="cats" defaultValue={d.cat} dir="ltr" /></Field><datalist id="cats">{[...new Set(S.products.map(x => x.cat))].map(c => <option key={c} value={c} />)}</datalist><Field label={L('الوحدة', 'Unit')}><select name="unit" defaultValue={d.unit}><option>CASE</option><option>PIECE</option></select></Field></div>
+    <div className="two"><Field label={L('باركود الكرتون (اختياري)', 'Carton barcode (optional)')}><span className="withbtn"><input name="barcode" ref={bar} defaultValue={p?.barcode} dir="ltr" inputMode="numeric" />{canRead() && <Btn icon={ScanBarcode} aria-label={L('مسح', 'Scan')} onClick={() => openModal(<ScanCode onCode={c => { closeModal(); if (bar.current) bar.current.value = c[0]; }} />)} />}</span></Field><Field label={L('رقم المادة في SAP (اختياري)', 'SAP material number (optional)')}><input name="sap" defaultValue={p?.sap} dir="ltr" /></Field></div>
     <Field label={L('ملاحظة (اختياري)', 'Note (optional)')}><input name="note" defaultValue={p?.note} /></Field>
     <label className="chk"><input type="checkbox" name="active" defaultChecked={d.active} />{L('صنف نشط يظهر في الإدخال', 'Active, shown in entry')}</label>
     {err && <p className="note bad" role="alert">{err}</p>}<div className="row end"><Btn onClick={closeModal}>{L('إلغاء', 'Cancel')}</Btn><Btn kind="pri" type="submit">{L('حفظ', 'Save')}</Btn></div></form>;

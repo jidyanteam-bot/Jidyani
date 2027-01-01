@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, CalendarCheck, ChevronLeft, CircleCheck, Copy, Info, PencilLine, Share2, TriangleAlert } from 'lucide-react';
 import { S, carryForward, filledDays, go, setDate, toast, useApp } from '../core/store';
-import { calcDay } from '../core/calc';
+import { activeProducts, calcDay } from '../core/calc';
 import { insights } from '../core/analytics';
+import { problemsOf } from '../core/rca';
 import { L } from '../core/i18n';
 import { addDays, fmt, longDate, pct, sgn, shortDate } from '../core/util';
 import { Bars, Btn, Card, Empty, Seg, Spark, Tag, catColor, catName, cx, type Tone } from '../ui/kit';
@@ -28,7 +29,7 @@ export function Home() {
   useApp();
   const day = S.days.get(S.date), { rows, t } = calcDay(day), R = REP();
   const before = calcDay(S.days.get(addDays(S.date, -1))).t, p = before.filled ? before : null;
-  const list = useMemo(() => insights(S.date), [S.dataV, S.date, document.documentElement.lang]);
+  const list = useMemo(() => { const x = problemsOf({ days: S.days, date: S.date, products: activeProducts() }), k = x.filter(p => p.causes[0]?.proven); return [...(k.length ? [{ tone: 'bad' as const, text: L(`وُجد تفسير مطابق لـ ${k.length} من ${x.length} خطأ`, `An exact explanation was found for ${k.length} of ${x.length} errors`), sub: `${k[0].p.name}: ${k[0].causes[0].title}`, to: 'causes' as const } as ReturnType<typeof insights>[0]] : []), ...insights(S.date)]; }, [S.dataV, S.date, document.documentElement.lang]);
   const hist = useMemo(() => filledDays(S.date).slice(-30), [S.dataV, S.date]);
   const [all, setAll] = useState(false);
   const [metric, setMetric] = useState<'P' | 'gi' | 'J'>('P');

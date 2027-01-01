@@ -1,6 +1,6 @@
 /* Same IndexedDB database, version and stores as v1 — existing data opens as is. */
 type Store = 'users' | 'products' | 'days' | 'months' | 'log' | 'meta' | 'trash';
-let db: IDBDatabase;
+let db: IDBDatabase, lost = false;
 const p = <T,>(req: IDBRequest<T>) => new Promise<T>((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
 
 export const DB = {
@@ -12,9 +12,11 @@ export const DB = {
       mk('log', { keyPath: 'id', autoIncrement: true })?.createIndex('ts', 'ts');
       mk('meta', { keyPath: 'key' }); mk('trash', { keyPath: 'id' });
     };
-    r.onsuccess = () => { db = r.result; res(); };
+    r.onsuccess = () => { db = r.result; db.onclose = () => { lost = true; }; db.onversionchange = () => { db.close(); lost = true; }; lost = false; res(); };
     r.onerror = () => rej(r.error);
   }),
+  /** The system can close the connection (memory pressure, storage error). */
+  lost: () => lost,
   get: <T,>(s: Store, k: IDBValidKey): Promise<T | undefined> => p(db.transaction(s).objectStore(s).get(k)),
   all: <T,>(s: Store): Promise<T[]> => p(db.transaction(s).objectStore(s).getAll()),
   put: (s: Store, v: unknown) => DB.putAll(s, [v]),
