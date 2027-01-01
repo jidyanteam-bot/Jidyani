@@ -350,7 +350,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void biometric(String title, String cancel) {
             runOnUiThread(() -> {
-                if (!canBiometric()) { js("window.__bio&&window.__bio(false)"); return; }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !canBiometric()) { js("window.__bio&&window.__bio(false)"); return; }
                 new BiometricPrompt.Builder(MainActivity.this).setTitle(title)
                         .setNegativeButton(cancel, getMainExecutor(), (d, w) -> js("window.__bio&&window.__bio(false)"))
                         .build()
