@@ -2,20 +2,33 @@ plugins {
     id 'com.android.application'
 }
 
+// The page is built first: npm ci && npm run build, in /ccsd-app
+def page = file('../../ccsd-app/dist')
+// Speech engine and Arabic model: run fetch.sh first
+def ai = file('ai/assets')
+def ks = file('ddf-stock.jks')
+
 android {
     namespace 'com.ccsd.stock'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
-        applicationId "com.ccsd.stock"
+        // v1/v2 APKs were each signed with a throw-away key, so nothing can update them.
+        // v3 has its own id: it installs beside the old app and the old data stays safe until it is moved.
+        applicationId "com.ccsd.stock.v3"
         minSdk 26
-        targetSdk 34
-        versionCode 2
-        versionName "1.1"
+        targetSdk 35
+        versionCode((System.getenv('VERSION_CODE') ?: '30000') as int)
+        versionName System.getenv('APP_VERSION') ?: '3.0.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
-    // A fixed signing key (from GitHub secrets) lets every new build install over the previous one and keep the data.
-    def ks = file('ddf-stock.jks')
+    sourceSets.main.assets.srcDirs = [page, ai]
+    androidResources { noCompress += ['onnx', 'tflite'] } // read in place instead of being unpacked
+    packaging { jniLibs { excludes += ['**/libsherpa-onnx-c-api.so', '**/libsherpa-onnx-cxx-api.so'] } }
+
+    // One permanent signing key (GitHub secrets, never in the repository) lets every build update the previous one.
     signingConfigs {
         ddf {
             if (ks.exists()) {
@@ -37,5 +50,23 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation files('ai/libs/sherpa-onnx.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.0'
+    // the "bundled" variants: their models are inside the app and need no Google Play download
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+tasks.named('preBuild') {
+    doFirst {
+        if (!new File(ai, 'ai/encoder.int8.onnx').exists()) throw new GradleException('Run cocacola-sd/fetch.sh first')
+        if (!new File(page, 'app.js').exists()) throw new GradleException('Build the page first: cd ccsd-app && npm ci && npm run build')
     }
 }

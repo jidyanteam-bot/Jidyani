@@ -3,52 +3,126 @@ name: Build CocaCola SD APK
 on:
   push:
     branches: [ main, master ]
-    paths: [ 'cocacola-sd/**', '.github/workflows/build-cocacola.yml' ]
+    paths: [ 'cocacola-sd/**', 'ccsd-app/**', 'desktop-ccsd/link.js', '.github/workflows/build-cocacola.yml' ]
+  pull_request:
+    paths: [ 'cocacola-sd/**', 'ccsd-app/**', 'desktop-ccsd/link.js', '.github/workflows/build-cocacola.yml' ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  APP_VERSION: 3.7.${{ github.run_number }}
 
 jobs:
-  build:
+  page:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: cocacola-sd
+        working-directory: ccsd-app
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck && npm test
+      - run: npm run build
+      - name: End-to-end test
+        run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium 
+      - run: npm run e2e
+      - run: node test/phone.mjs
+      - run: node test/quality.mjs
+      - run: node test/autofix.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: page
+          path: ccsd-app/dist
 
+  apk:
+    needs: page
+    runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: page
+          path: ccsd-app/dist
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.14.3'
 
       - name: Restore signing key
+        id: key
+        working-directory: cocacola-sd
         env:
           DDF_KEYSTORE: ${{ secrets.DDF_KEYSTORE }}
         run: |
-          if [ -n "$DDF_KEYSTORE" ]; then echo "$DDF_KEYSTORE" | base64 -d > app/ddf-stock.jks; echo "Using fixed signing key"; else echo "No DDF_KEYSTORE secret: using a temporary key"; fi
+          if [ -n "$DDF_KEYSTORE" ]; then echo "$DDF_KEYSTORE" | base64 -d > app/ddf-stock.jks; echo "signed=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::No DDF_KEYSTORE secret. This APK is for testing only and will not be released."; fi
+
+      - uses: actions/cache@v4
+        with:
+          path: cocacola-sd/app/ai
+          key: ai-${{ hashFiles('cocacola-sd/fetch.sh') }}
+      - name: Speech engine and model
+        run: bash cocacola-sd/fetch.sh
 
       - name: Build APK
+        working-directory: cocacola-sd
         env:
           DDF_KEYSTORE_PASSWORD: ${{ secrets.DDF_KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk CocaCola-SD.apk
+        run: |
+          VERSION_CODE=$((30000 + GITHUB_RUN_NUMBER)) gradle assembleRelease lintRelease assembleDebug assembleDebugAndroidTest --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk CocaCola-SD.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CocaCola-SD-APK
+          name: ${{ steps.key.outputs.signed == 'true' && 'CocaCola-SD-APK' || 'CocaCola-SD-APK-test-only' }}
           path: cocacola-sd/CocaCola-SD.apk
 
-      - name: Publish release (download link for your phone)
-        uses: softprops/action-gh-release@v2
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Test on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          tag_name: ccsd-v1.0.${{ github.run_number }}
-          name: CocaCola SD v1.0.${{ github.run_number }}
-          files: cocacola-sd/CocaCola-SD.apk
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 8G
+          script: |
+            bash cocacola-sd/test/native.sh shots
+            bash cocacola-sd/test/smoke.sh cocacola-sd/CocaCola-SD.apk shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test-screens
+          path: shots
+          if-no-files-found: ignore
+
+  release:
+    # Only builds signed with the permanent key are published; any other key could never be updated.
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && needs.apk.outputs.signed == 'true'
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CocaCola-SD-APK
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ccsd-v${{ env.APP_VERSION }}
+          name: CocaCola SD v${{ env.APP_VERSION }}
+          files: CocaCola-SD.apk
