@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Layers, Table as T2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Layers, Table as T2, Signature } from 'lucide-react';
 import { S, useApp } from '../core/store';
 import { L } from '../core/i18n';
 import { addDays, addMonths, fmtq, monthName, pct, sgn, shortDate, today } from '../core/util';
@@ -7,6 +7,8 @@ import { COMPANY, SECTIONS, before, change, daysIn, isPct, periodName, total, ty
 import { isoReport, processReport, steps } from '../core/dept';
 import { PARTS, PART_FILE, partName, type Part, type Who as Of } from '../core/daily';
 import { allDepts, errorsIn, report } from '../core/period';
+import { preparer } from '../core/letterhead';
+import { openReportSettings } from './Settings';
 import { exportTables, type Format, type Table } from '../core/reports';
 import { Btn, Card, Empty, Seg, cx } from '../ui/kit';
 import { Columns } from '../ui/Chart';
@@ -31,7 +33,8 @@ export function Reports() {
   const ms = sec?.ms ?? COMPANY(), view = useMemo(() => { const ds = daysIn(p), was = daysIn(before(p)); return { k: ms.map(x => ({ x, v: total(ds, x), ch: change(ds, was, x) })), st: steps(p), n: ds.length }; }, key);
   const err = useMemo(() => (parts && part === 'err' && view.n ? errorsIn(who as Of, p) : null), key);
   const main: Measure = sec ? sec.ms.find(x => x.k === sec.main) ?? sec.ms[0] : ms[0], name = who === 'company' ? 'Company' : who === 'process' ? 'Processes' : who === 'iso' ? 'ISO' : who[0].toUpperCase() + who.slice(1);
-  const out = async (f: Format, every = false) => { setBusy(true); try { await exportTables(`CCSD_${every ? 'Departments' : name}_${parts ? `${{ day: 'Daily', month: 'Monthly', year: 'Yearly' }[span]}_${PART_FILE[part]}_` : ''}${dated || every ? arg : now}`, every ? allDepts(p, part) : tables, f); } finally { setBusy(false); } };
+  const title = [parts ? { day: L('التقرير اليومي', 'Daily report'), month: L('التقرير الشهري', 'Monthly report'), year: L('التقرير السنوي', 'Yearly report') }[span] : '', who === 'company' ? L('أداء الشركة ككل', 'Whole company') : who === 'process' ? L('تحليل العمليات', 'Process analysis') : who === 'iso' ? L('شهادات ISO والجاهزية', 'ISO certificates & readiness') : sec?.name, parts ? partName(part) : '', dated ? periodName(p) : ''].filter(Boolean).join(' · ');
+  const out = async (f: Format, every = false) => { setBusy(true); try { await exportTables(`CCSD_${every ? 'Departments' : name}_${parts ? `${{ day: 'Daily', month: 'Monthly', year: 'Yearly' }[span]}_${PART_FILE[part]}_` : ''}${dated || every ? arg : now}`, every ? allDepts(p, part) : tables, f, title); } finally { setBusy(false); } };
   return <div className="stack">
     <div className="row repbar">
       <select aria-label={L('التقرير', 'Report')} value={who} onChange={e => setW(R.who = e.target.value as Who)}><option value="company">{L('أداء الشركة ككل', 'Whole company')}</option><optgroup label={L('الأقسام', 'Departments')}>{secs.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup><optgroup label={L('الجودة', 'Quality')}><option value="process">{L('تحليل العمليات', 'Process analysis')}</option><option value="iso">{L('شهادات ISO والجاهزية', 'ISO certificates & readiness')}</option></optgroup></select>
@@ -42,6 +45,7 @@ export function Reports() {
       <Btn kind="pri" icon={FileSpreadsheet} disabled={busy || !tables.length} onClick={() => void out('xlsx')}>Excel</Btn><Btn icon={FileText} disabled={busy || !tables.length} onClick={() => void out('pdf')}>PDF</Btn><Btn icon={T2} disabled={busy || !tables.length} onClick={() => void out('csv')}>CSV</Btn>
       {dated && who !== 'process' && <Btn kind="ghost" icon={Layers} disabled={busy || !view.n} onClick={() => void out('xlsx', true)}>{L('كل الأقسام في ملف', 'All departments, one file')}</Btn>}
     </div>
+    {tables.length > 0 && <div className="row mut"><span>{L('يصدر باسم', 'Issued by')}: <b>{preparer()}</b></span><Btn kind="ghost" icon={Signature} onClick={openReportSettings}>{L('الشعار والمُعدّ والموقّعون', 'Logo, preparer, signatories')}</Btn></div>}
     {!tables.length ? <Empty icon={CalendarDays} title={who === 'iso' ? L('لا توجد شهادات أو إجابات بعد', 'No certificates or answers yet') : view.n ? L('لا حركة مسجلة لهذا القسم', 'Nothing recorded for this department') : L('لا توجد بيانات لهذه الفترة', 'No data for this period')}><p>{who === 'iso' ? L('أضفها من صفحة الجودة.', 'Add them on the Quality page.') : L('اختر فترة أخرى أو أدخل بيانات اليوم.', 'Choose another period or enter data for the day.')}</p></Empty> : <>
       {err && <div className="kpis auto">{([[L('أخطاء قائمة', 'Open errors'), err.open.length, 1], [L('أولوية عالية', 'High priority'), err.open.filter(x => x.pri === L('عالية', 'High')).length, 1], [L('سببها مثبت', 'Cause proven'), err.open.filter(x => x.proven).length, 0], [L('لها تصحيح جاهز', 'Correction ready'), err.open.filter(x => x.fix).length, 0], [L('صُححت', 'Corrected'), err.fixed.length, 0]] as [string, number, number][]).map(([l, v, bad]) => <div className="kpi" key={l}><span>{l}</span><b className={cx('num', bad > 0 && v > 0 && 't-bad')}>{fmtq(v)}</b></div>)}</div>}
       {(who === 'company' || sec) && perf && <><div className="kpis auto">{view.k.map(({ x, v, ch }) => <div className="kpi" key={who + x.k + (x.den ?? '')}><span>{x.l}</span><b className={cx('num', x.agg !== 'ratio' && v != null && v < 0 && 't-bad')}>{v == null ? '—' : isPct(x) ? pct(v) : fmtq(x.agg === 'ratio' ? Math.round(v) : v)}</b><small>{ch != null && Math.abs(ch) >= .001 ? <><em className={cx('num', x.good && (ch * x.good > 0 ? 'ok' : 'bad'))}>{ch > 0 ? <ArrowUp /> : <ArrowDown />}{pct(Math.abs(ch), 0)}</em><span>{L('عن الفترة السابقة', 'vs previous')}</span></> : null}</small></div>)}</div>

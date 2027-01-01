@@ -40,7 +40,7 @@ describe('reports agree with the days', () => {
     for (const p of [{ span: 'day', arg: T }, { span: 'month', arg: addDays(T, -40).slice(0, 7) }, { span: 'year', arg: addDays(T, -40).slice(0, 4) }] as const) {
       const all = per.allDepts(p, 'all'), co = per.report('company', p, 'all'), pro = dept.processReport(p); for (const s of sec.SECTIONS()) expect(all.some(t => t.name.startsWith(s.name)), s.id + p.span).toBe(true);
       for (const t of [...all, ...co, ...pro]) { for (const r of [...t.rows, ...(t.total ? [t.total] : [])]) { expect(r.length, t.title).toBe(t.cols.length); for (const v of r) if (typeof v === 'number') expect(Number.isFinite(v), t.title).toBe(true); } }
-      expect(co.length).toBeGreaterThan(15); for (const w of ['company', ...sec.SECTIONS().map(s => s.id)] as import('../src/core/daily').Who[]) for (const part of daily.PARTS) expect(per.report(w, p, part).length, `${w} ${part} ${p.span}`).toBeGreaterThan(0); const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx([...all, ...co, ...pro], ExcelJS)).buffer as ArrayBuffer); expect(wb.worksheets.length).toBe(all.length + co.length + pro.length); expect(rep.toPrintHtml(co)).not.toMatch(/NaN|undefined|Infinity/);
+      expect(co.length).toBeGreaterThan(15); for (const w of ['company', ...sec.SECTIONS().map(s => s.id)] as import('../src/core/daily').Who[]) for (const part of daily.PARTS) expect(per.report(w, p, part).length, `${w} ${part} ${p.span}`).toBeGreaterThan(0); const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx([...all, ...co, ...pro], ExcelJS)).buffer as ArrayBuffer); expect(wb.worksheets.length).toBe(all.length + co.length + pro.length); expect(rep.toPrintHtml(co).replace(/src=\"data:[^\"]*\"/, '')).not.toMatch(/NaN|undefined|Infinity/);
     }
   }, 60000);
 });
@@ -82,6 +82,15 @@ describe('the monthly and yearly report in four parts', () => {
     const x = sec.COMPANY().find(m => m.k === 'rd')!, mk = (m: number, k = 26) => Array.from({ length: k }, (_, i) => ({ date: `d${i}`, m: { rd: m + (rnd() - .5) * 20 } })); let f = 0; for (let i = 0; i < 400; i++) if (per.compare(x, mk(50), mk(50)) !== 'لا تغير مؤكد') f++; expect(f / 400).toBeLessThan(.03);
     expect(per.compare(x, mk(80), mk(50))).toBe('تراجع فعلي'); expect(per.compare(x, mk(20), mk(50))).toBe('تحسن فعلي'); expect(per.compare(x, mk(80, 5), mk(50))).toBe('بيانات غير كافية');
   });
+});
+
+it('every report carries the logo, the preparer and three signatures', async () => {
+  const lh = await import('../src/core/letterhead'), was = st.S.cfg, me = st.S.user; st.S.user = { username: 'x', name: 'سامر <b>', role: 'admin' }; st.S.cfg = { ...was, supervisor: 'علي & أحمد' };
+  const sets = [...(['day', 'month', 'year'] as const).flatMap(span => [...daily.PARTS, 'all' as const].map(k => per.report('company', { span, arg: span === 'day' ? T : span === 'month' ? T.slice(0, 7) : Y }, k))), per.allDepts({ span: 'day', arg: T }, 'sum'), dept.processReport({ span: 'day', arg: T }), dept.isoReport(), rep.returnsReport(T), rep.orderReport(T), rep.yearReport(), rep.monthReport(T.slice(0, 7))].filter(s => s.length), roles = ['محلل البيانات', 'المشرف', 'مدير المخازن'];
+  expect(sets.length).toBeGreaterThan(18); expect(lh.pngSize(lh.logo()).w).toBeGreaterThan(300);
+  for (const s of sets) { const h = rep.toPrintHtml(s), csv = rep.toCsv(s); expect(h.match(/<img src="data:image\/png/g)!.length).toBe(1); expect(h).toContain('سامر &lt;b&gt;'); expect(h).toContain('علي &amp; أحمد'); for (const r of roles) { expect(h).toContain(r); expect(csv).toContain(r); } expect(csv).toContain('إعداد,سامر'); }
+  for (const s of [sets[1], sets[4], sets[9], sets[15], sets[16], sets[sets.length - 1]]) { const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await rep.toXlsx(s, ExcelJS)).buffer as ArrayBuffer); for (const ws of wb.worksheets) { const all: string[] = []; ws.eachRow(r => r.eachCell(c => void all.push(String(c.value)))); expect(ws.getImages().length, ws.name).toBe(1); expect(all.some(v => v.includes('إعداد: سامر'))).toBe(true); for (const r of roles) expect(all.filter(v => v === r).length, `${ws.name} ${r}`).toBeGreaterThan(0); } }
+  lh.setPreparer('ليلى'); expect(lh.preparer()).toBe('ليلى'); lh.setPreparer(''); expect(lh.preparer()).toBe('سامر <b>'); st.S.cfg = { ...was, logo: 'javascript:alert(1)' }; expect(lh.logo()).toMatch(/^data:image\/png/); st.S.cfg = was; st.S.user = me;
 });
 
 describe('actions, gate and ISO', () => {

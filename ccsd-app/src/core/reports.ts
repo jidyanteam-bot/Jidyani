@@ -5,6 +5,7 @@ import { S, edit, flush, log, toast, undo } from './store';
 import { L, rtl } from './i18n';
 import { addDays, blank, fmtq, longDate, monthName, parseImported, pct, sgn, today } from './util';
 import { printPdf, saveFile } from './platform';
+import { SIGNERS, logo, pngSize, preparer } from './letterhead';
 import type { Change, Num } from './types';
 
 type Cell = string | number | null | undefined;
@@ -77,7 +78,8 @@ const FILE = { returns: 'Returns', month: 'Month', year: 'Year', order: 'Order' 
 /* ---------- renderers ---------- */
 export function toCsv(ts: Table[]) {
   const q = (v: Cell) => { const s = v == null ? '' : typeof v === 'number' ? String(Math.round(v * 1e6) / 1e6) : v; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  return '\ufeff' + ts.map(t => [[t.title, t.sub], t.cols.map(x => x.h), ...t.rows, ...(t.total ? [t.total] : [])].map(r => r.map(q).join(',')).join('\r\n')).join('\r\n\r\n');
+  return '\ufeff' + ts.map(t => [[t.title, t.sub], t.cols.map(x => x.h), ...t.rows, ...(t.total ? [t.total] : [])].map(r => r.map(q).join(',')).join('\r\n')).join('\r\n\r\n')
+    + '\r\n\r\n' + [[L('إعداد', 'Prepared by'), preparer(), issued()], [L('الصفة', 'Role'), L('الاسم', 'Name'), L('التوقيع', 'Signature'), L('التاريخ', 'Date')], ...SIGNERS().map(x => [x.role, x.name, '', ''])].map(r => r.map(q).join(',')).join('\r\n');
 }
 /** ExcelJS is large and rarely needed, so it ships as its own script and loads on first use. */
 let excel: Promise<any> | undefined;
@@ -89,15 +91,17 @@ const loadExcel = () => excel ??= new Promise((res, rej) => {
 const RED = 'FFC8102E', line = { style: 'thin', color: { argb: 'FFE4E4E7' } };
 export async function toXlsx(ts: Table[], lib?: any): Promise<Uint8Array> {
   const X = lib ?? await loadExcel(), wb = new X.Workbook(); wb.creator = 'CocaCola SD'; wb.created = new Date();
-  const used = new Set<string>();
+  const used = new Set<string>(), pic = logo(), size = pngSize(pic), img = wb.addImage({ base64: pic, extension: 'png' }), side = rtl() ? 'right' : 'left', box = { style: 'thin', color: { argb: 'FFA1A1AA' } };
   for (const t of ts) {
     let nm = t.name.replace(/[\\/*?:[\]]/g, ' ').slice(0, 31); for (let i = 2; used.has(nm.toLowerCase()); i++) nm = `${nm.slice(0, 27)} ${i}`; used.add(nm.toLowerCase());
     const ws = wb.addWorksheet(nm, { views: [{ state: 'frozen', xSplit: t.cols[1]?.t === 'text' ? 2 : 1, ySplit: 4, rightToLeft: rtl(), showGridLines: false }], pageSetup: { orientation: t.cols.length > 7 ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
     const n = t.cols.length, fill = (argb: string) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
     ws.columns = t.cols.map(x => ({ width: x.w }));
-    ws.mergeCells(1, 1, 1, n); ws.mergeCells(2, 1, 2, n);
-    const a = ws.getCell(1, 1); a.value = `CocaCola SD — ${t.title}`; a.font = { bold: true, size: 15, color: { argb: 'FFFFFFFF' } }; a.fill = fill(RED); a.alignment = { vertical: 'middle', horizontal: rtl() ? 'right' : 'left', indent: 1 }; ws.getRow(1).height = 30;
-    const b = ws.getCell(2, 1); b.value = t.sub ?? ''; b.font = { color: { argb: 'FF52525B' } }; b.alignment = { horizontal: rtl() ? 'right' : 'left', indent: 1 };
+    ws.mergeCells(1, 2, 1, Math.max(n, 2)); ws.mergeCells(2, 1, 2, n); ws.mergeCells(3, 1, 3, n);
+    const k = Math.min(60 / size.h, ((t.cols[0].w ?? 12) * 7 - 4) / size.w); ws.getRow(1).height = 51; ws.addImage(img, { tl: { col: .05, row: .06 }, ext: { width: Math.round(size.w * k), height: Math.round(size.h * k) }, editAs: 'absolute' });
+    const who = ws.getCell(1, 2); who.value = `${L('إعداد', 'Prepared by')}: ${preparer()}\n${L('تاريخ الإصدار', 'Issued')}: ${issued()}`; who.font = { bold: true, color: { argb: 'FF27272A' } }; who.alignment = { wrapText: true, vertical: 'middle', horizontal: side, indent: 1 };
+    const a = ws.getCell(2, 1); a.value = `CocaCola SD — ${t.title}`; a.font = { bold: true, size: 15, color: { argb: 'FFFFFFFF' } }; a.fill = fill(RED); a.alignment = { vertical: 'middle', horizontal: rtl() ? 'right' : 'left', indent: 1 }; ws.getRow(2).height = 30;
+    const b = ws.getCell(3, 1); b.value = t.sub ?? ''; b.font = { color: { argb: 'FF52525B' } }; b.alignment = { horizontal: rtl() ? 'right' : 'left', indent: 1 };
     const h = ws.getRow(4); h.height = 32;
     t.cols.forEach((x, i) => { const k = h.getCell(i + 1); k.value = x.h; k.font = { bold: true, color: { argb: 'FFFFFFFF' } }; k.fill = fill('FF27272A'); k.alignment = { wrapText: true, vertical: 'middle', horizontal: x.t === 'text' ? (rtl() ? 'right' : 'left') : 'center' }; });
     const put = (r: Cell[], y: number, total = false) => r.forEach((v, i) => {
@@ -108,27 +112,39 @@ export async function toXlsx(ts: Table[], lib?: any): Promise<Uint8Array> {
       else if (ty === 'var' && typeof v === 'number') k.fill = fill(v === 0 ? 'FFE7F6EE' : v < 0 ? 'FFFDE8EA' : 'FFFFF3DC');
     });
     t.rows.forEach((r, i) => put(r, 5 + i)); if (t.total) put(t.total, 5 + t.rows.length, true);
+    // three signature boxes, each about a third of the table's width
+    const cols = Math.max(n, 3), width = Array.from({ length: cols }, (_, i) => t.cols[i]?.w ?? 16), all = width.reduce((x, y) => x + y, 0), y0 = 6 + t.rows.length + (t.total ? 1 : 0); let at = 1, sum = 0; if (n < 3) ws.getColumn(3).width = 16;
+    SIGNERS().forEach((g, i) => {
+      const from = at; do sum += width[at++ - 1]; while (at <= cols - 2 + i && (i === 2 || sum + width[at - 1] / 2 < all * (i + 1) / 3));
+      [g.role, `${L('الاسم', 'Name')}: ${g.name}`, `${L('التوقيع', 'Signature')}:`, `${L('التاريخ', 'Date')}:`].forEach((v, j) => {
+        if (at - 1 > from) ws.mergeCells(y0 + j, from, y0 + j, at - 1); const q = ws.getCell(y0 + j, from); q.value = v; q.font = { bold: !j, color: { argb: 'FF27272A' } }; if (!j) q.fill = fill('FFF4F4F5'); q.alignment = { wrapText: true, vertical: j === 2 ? 'top' : 'middle', horizontal: j ? side : 'center' };
+        for (let x = from; x < at; x++) ws.getCell(y0 + j, x).border = { ...(x === from ? { left: box } : {}), ...(x === at - 1 ? { right: box } : {}), ...(j === 0 ? { top: box } : {}), ...(j === 0 || j === 3 ? { bottom: box } : {}) }; ws.getRow(y0 + j).height = j === 2 ? 44 : 20;
+      });
+    });
     if (t.rows.length) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + t.rows.length, column: n } };
   }
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
+const issued = () => new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[x]!);
 const show = (v: Cell, t: Col['t']) => v == null || v === '' ? '—' : typeof v === 'string' ? esc(v) : t === 'pct' ? pct(v) : t === 'var' ? (v === 0 ? '✓' : sgn(v)) : fmtq(v);
-export function toPrintHtml(ts: Table[]) {
+export function toPrintHtml(ts: Table[], title = ts[0]?.title ?? '') {
+  const head = `<div class="lh"><img src="${esc(logo())}" alt=""><div><b>CocaCola SD</b><h2>${esc(title)}</h2></div><dl><dt>${esc(L('إعداد', 'Prepared by'))}</dt><dd>${esc(preparer())}</dd><dt>${esc(L('تاريخ الإصدار', 'Issued'))}</dt><dd><bdi>${esc(issued())}</bdi></dd></dl></div>`;
+  const sign = `<div class="sign">${SIGNERS().map(g => `<div><b>${esc(g.role)}</b><p>${esc(L('الاسم', 'Name'))}: <span>${esc(g.name)}</span></p><p class="sg">${esc(L('التوقيع', 'Signature'))}:</p><p>${esc(L('التاريخ', 'Date'))}:</p></div>`).join('')}</div>`;
   const row = (t: Table, r: Cell[], tag = '', n = -1) => `<tr class="${tag}">${r.map((v, i) => { const ty = t.types?.[n]?.[i] || t.cols[i].t; return `<td class="${ty === 'text' ? 'tx' : 'nu'} ${ty === 'var' && typeof v === 'number' && v ? (v < 0 ? 'neg' : 'pos') : typeof v === 'number' && v < 0 ? 'neg' : typeof v === 'string' && /^\d{4}-\d\d(-\d\d)?$/.test(v) ? 'dt' : ''}"><bdi>${v === '' ? '' : show(v, ty)}</bdi></td>`; }).join('')}</tr>`;
-  return ts.map(t => `<section class="${t.rows.length <= 14 ? 'short' : ''}${t.cols.length > 18 ? ' dense' : ''}"><header><div><b>CocaCola SD</b><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></div><small>${esc(S.user?.name)}<br>${esc(new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</small></header>
-    <table><thead><tr>${t.cols.map(x => `<th class="${x.t === 'text' ? 'tx' : 'nu'}">${esc(x.h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, n) => row(t, r, '', n)).join('')}${t.total ? row(t, t.total, 'tot') : ''}</tbody></table></section>`).join('');
+  return head + ts.map(t => `<section class="${t.rows.length <= 14 ? 'short' : ''}${t.cols.length > 18 ? ' dense' : ''}"><header><h1>${esc(t.title)}</h1><p>${esc(t.sub)}</p></header>
+    <table><thead><tr>${t.cols.map(x => `<th class="${x.t === 'text' ? 'tx' : 'nu'}">${esc(x.h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, n) => row(t, r, '', n)).join('')}${t.total ? row(t, t.total, 'tot') : ''}</tbody></table></section>`).join('') + sign;
 }
 
 export async function runExport(kind: Kind, arg: string, format: Format) {
   await flush(); await exportTables(`CCSD_${FILE[kind]}_${kind === 'year' ? today() : arg}`, build(kind, arg), format);
 }
-export async function exportTables(base: string, tables: Table[], format: Format) {
+export async function exportTables(base: string, tables: Table[], format: Format, title?: string) {
   if (!tables.some(t => t.rows.length)) return toast(L('لا توجد بيانات لهذا التقرير', 'No data for this report'));
   try {
     if (format === 'pdf') {
       let el = document.getElementById('print'); if (!el) { el = document.createElement('div'); el.id = 'print'; document.body.append(el); }
-      el.innerHTML = toPrintHtml(tables); await document.fonts?.ready;
+      el.innerHTML = toPrintHtml(tables, title); await document.fonts?.ready; await el.querySelector('img')?.decode().catch(() => {});
       const open = await printPdf(base + '.pdf', true);
       if (open === null) return; if (open) toast(L('حُفظ التقرير', 'Report saved'), [[L('عرض الملف', 'Show file'), open]]);
     } else {
@@ -153,7 +169,7 @@ export function dayText(date: string) {
     `${L('الرصيد الفعلي الختامي', 'Closing physical')}: ${f(t.P)}`, `${L('الرصيد الدفتري', 'Closing book')}: ${f(t.O)} (${L('الفرق', 'gap')} ${sgn(t.P - t.O)})`,
     `${L('موجة الغد', 'Next-day wave')}: ${f(t.D)}`, `${L('الصرف خلال اليوم', 'Intra-day GI')}: ${f(t.E)}`, `${L('الاستلام GRN', 'GRN')}: ${f(t.M)}`,
     `${L('المرتجع', 'Returns')}: ${f(t.J)} (${L('تالف', 'damage')} ${f(t.K)})`, ...(t.I ? [`${L('نسبة المبيعات', 'Sales %')}: ${pct(t.L)}`] : []), ...(t.ira != null ? [`${L('دقة الجرد', 'Count accuracy')}: ${pct(t.ira)}`] : []),
-    ...(low ? [`${L('أصناف حرجة أو نافدة', 'Critical or out of stock')}: ${low}`] : []), ...(t.neg.length ? [`${L('أرصدة سالبة', 'Negative')}: ${t.neg.map(x => x.p.name).join(L('، ', ', '))}`] : []),
+    ...(low ? [`${L('أصناف حرجة أو نافدة', 'Critical or out of stock')}: ${low}`] : []), ...(t.neg.length ? [`${L('أرصدة سالبة', 'Negative')}: ${t.neg.map(x => x.p.name).join(L('، ', ', '))}`] : []), `${L('إعداد', 'Prepared by')}: ${preparer()}`,
   ].join('\n');
 }
 

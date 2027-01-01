@@ -453,9 +453,9 @@ export async function saveProduct(p: Product, isNew: boolean) {
   await DB.put('products', np); setProducts([...S.products.filter(x => x.code !== p.code), np]); await queue([{ c: 'products', id: p.code }]);
   void log(isNew ? L('إضافة صنف', 'SKU added') : L('تعديل صنف', 'SKU edited'), p.code); emit();
 }
-export async function saveCfg(c: Partial<Cfg>) {
+export async function saveCfg(c: Partial<Cfg>, what = L('تعديل حدود التنبيه', 'Thresholds changed')) {
   S.cfg = { ...S.cfg, ...c, updatedAt: Date.now(), updatedBy: S.user?.username || '' };
-  await DB.setMeta('cfg', S.cfg); setProducts(S.products); await queue([{ c: 'config', id: 'main' }]); void log(L('تعديل حدود التنبيه', 'Thresholds changed')); emit();
+  await DB.setMeta('cfg', S.cfg); setProducts(S.products); await queue([{ c: 'config', id: 'main' }]); void log(what); emit();
 }
 
 /* ---------- quality records ---------- */

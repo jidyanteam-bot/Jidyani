@@ -57,3 +57,7 @@ node test/phone.mjs # شاشات الصوت والكاميرا والباركو�
 ## Monthly and yearly reports in the same four parts (3.5)
 
 `core/period.ts` builds totals, details, performance, and errors for a month or a year; `report(who, period, part)` serves every span. Totals run from the opening of the first recorded day to the closing of the last. Details include each SKU by day (month) or by month (year). A change is called real only when the daily values of both periods show it (2.7 standard errors, at least 7 days each). The error log lists the 300 most important errors; the summaries count all of them. SKU details are kept for 400 days, so older days contribute their totals only, and the report says how many days had details.
+
+## Report heading and signatures (3.6)
+
+`core/letterhead.ts`: every PDF and every Excel sheet carries the company logo (black, no background), the preparer's name, and signature boxes for the data analyst, the supervisor and the warehouse manager; CSV carries the names. Settings > Report heading sets the preparer (per device and user), and, for the admin, the logo and the names of the signatories (synced).

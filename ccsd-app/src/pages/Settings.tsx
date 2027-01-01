@@ -1,6 +1,6 @@
 import { Devices, ShareLink, useQr } from './Pair';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Camera, Check, Cloud, Copy, Database, Download, FolderOpen, Gauge, Globe, History, KeyRound, Link2, LogOut, Palette, RefreshCw, RotateCcw, ShieldCheck, Trash2, Unplug, Upload, UserPlus, Users, WifiOff, type LucideIcon } from 'lucide-react';
+import { Bell, Camera, Check, Cloud, Copy, Database, Download, FolderOpen, Gauge, Globe, History, KeyRound, Link2, LogOut, Palette, RefreshCw, RotateCcw, ShieldCheck, Signature, Trash2, Unplug, Upload, UserPlus, Users, WifiOff, type LucideIcon } from 'lucide-react';
 import QRCode from 'qrcode';
 import { KEEP_DAYS, KEEP_MONTHS, S, addUser, backupText, changePassword, cloud, connectCloud, dailyBackup, disconnectCloud, filledDays, go, isAdmin, log, logout, markAllDirty, noticeDevices, purgeTrash, restoreBackup, restoreTrash, saveCfg, setNet, startLink, sync, toast, toggleUser, useApp } from '../core/store';
 import { cloudCode, linkCode, netOn, parseCloudInput } from '../core/cloud';
@@ -14,6 +14,7 @@ import { getTheme, setTheme } from '../ui/theme';
 import { toggleLang } from '../App';
 import { CodeFrom, Password } from './Auth';
 import { savedToast } from '../core/reports';
+import { SIGNERS, logo, preparer, readLogo, setPreparer } from '../core/letterhead';
 import type { Cfg, LogRow } from '../core/types';
 
 const guard = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { toast((e as Error).message, undefined, 'err'); } };
@@ -22,13 +23,14 @@ function Form({ title, children, action, run }: { title: string; children: React
   return <form onSubmit={async e => { e.preventDefault(); const d = new FormData(e.currentTarget); setErr(''); setBusy(true); try { await run(k => String(d.get(k) ?? '')); } catch (x) { setErr((x as Error).message); } setBusy(false); }}><ModalHead title={title} />{children}{err && <p className="note bad" role="alert">{err}</p>}<div className="row end"><Btn onClick={closeModal}>{L('إلغاء', 'Cancel')}</Btn><Btn kind="pri" type="submit" disabled={busy}>{action}</Btn></div></form>;
 }
 
-type Tab = 'general' | 'sync' | 'backup' | 'limits' | 'users' | 'log';
+type Tab = 'general' | 'reports' | 'sync' | 'backup' | 'limits' | 'users' | 'log';
 let lastTab: Tab = 'general';
 export const openSync = () => { lastTab = 'sync'; go('settings'); };
+export const openReportSettings = () => { lastTab = 'reports'; go('settings'); };
 export function Settings() {
   useApp(); const [tab, set] = useState<Tab>(lastTab), adm = isAdmin();
-  const tabs: [Tab, string, LucideIcon][] = [['general', L('عام', 'General'), Palette], ['sync', L('المزامنة', 'Sync'), Cloud], ['backup', L('البيانات والنسخ', 'Data & backup'), Database], ...(adm ? [['limits', L('حدود التنبيه', 'Alert limits'), Gauge], ['users', L('المستخدمون', 'Users'), Users]] as [Tab, string, LucideIcon][] : []), ['log', L('سجل النشاط', 'Activity'), History]];
-  const Body = { general: General, sync: Sync, backup: Backup, limits: Limits, users: UsersTab, log: Log }[tab];
+  const tabs: [Tab, string, LucideIcon][] = [['general', L('عام', 'General'), Palette], ['reports', L('ترويسة التقارير', 'Report heading'), Signature], ['sync', L('المزامنة', 'Sync'), Cloud], ['backup', L('البيانات والنسخ', 'Data & backup'), Database], ...(adm ? [['limits', L('حدود التنبيه', 'Alert limits'), Gauge], ['users', L('المستخدمون', 'Users'), Users]] as [Tab, string, LucideIcon][] : []), ['log', L('سجل النشاط', 'Activity'), History]];
+  const Body = { general: General, reports: Heading, sync: Sync, backup: Backup, limits: Limits, users: UsersTab, log: Log }[tab];
   return <div className="settings"><nav className="subnav">{tabs.map(([k, l, I]) => <button key={k} aria-current={k === tab ? 'page' : undefined} onClick={() => { lastTab = k; set(k); }}><I />{l}</button>)}</nav><div className="stack"><Body /></div></div>;
 }
 /** Phone only: a notice at a set time when the day is incomplete. */
@@ -120,6 +122,14 @@ function Backup() {
     {hasAutoBackup() && <Card title={L('النسخ اليومي التلقائي', 'Automatic daily backup')} aside={<>{host === 'windows' && <Btn icon={FolderOpen} onClick={openBackups}>{L('فتح المجلد', 'Open folder')}</Btn>}<Btn onClick={async () => { toast(await dailyBackup(true) ? L('أُنشئت نسخة اليوم', "Today's backup was created") : L('لا توجد بيانات لنسخها', 'There is no data to back up')); load(); }}>{L('إنشاء الآن', 'Create now')}</Btn></>}>{auto.length ? <ul className="rows">{auto.slice(0, 8).map(b => <li key={b.name}><div><bdi>{b.name}</bdi><small className="num">{Math.max(1, Math.round(b.size / 1024))} KB</small><Btn icon={RotateCcw} onClick={() => restore(() => readBackup(b.name))}>{L('استعادة', 'Restore')}</Btn></div></li>)}</ul> : <p className="mut">{L('تُنشأ نسخة كل يوم عند فتح التطبيق.', 'One is created each day when the app opens.')}</p>}</Card>}
     <Card title={L('المحفوظ على هذا الجهاز', 'Stored on this device')}><dl className="dl"><div><dt>{L(`أيام بالتفصيل (تُحفظ ${KEEP_DAYS} يوم)`, `Detailed days (kept ${KEEP_DAYS} days)`)}</dt><dd className="num">{filledDays().length}</dd></div><div><dt>{L(`ملخصات شهرية (تُحفظ ${KEEP_MONTHS} شهراً)`, `Monthly summaries (kept ${KEEP_MONTHS} months)`)}</dt><dd className="num">{S.months.size}</dd></div><div><dt>{L('الأصناف النشطة', 'Active SKUs')}</dt><dd className="num">{S.products.filter(p => p.active).length}</dd></div></dl></Card>
     <Card title={L('سلة المحذوفات', 'Recycle bin')} aside={<small className="mut">{L('تُحفظ 30 يوماً', 'Kept 30 days')}</small>}>{S.trash.length ? <ul className="rows">{[...S.trash].sort((a, b) => b.at - a.at).map(t => <li key={t.id}><div><span>{longDate(t.date)}<small>{Object.keys(t.data).length} SKU، {t.by}، {tstr(t.at)}</small></span><Btn icon={RotateCcw} onClick={() => void restoreTrash(t.id)}>{L('استعادة', 'Restore')}</Btn><Btn kind="danger" icon={Trash2} aria-label={L('حذف نهائي', 'Delete forever')} onClick={() => confirm(L('حذف نهائي؟', 'Delete forever?'), L('لا يمكن التراجع عن هذا الحذف.', 'This cannot be undone.'), L('حذف نهائي', 'Delete forever'), () => void purgeTrash(t.id))} /></div></li>)}</ul> : <p className="mut">{L('السلة فارغة', 'The bin is empty')}</p>}</Card></>;
+}
+/** Logo, preparer and signature names printed on every report. */
+function Heading() {
+  const adm = isAdmin(), pick = useRef<HTMLInputElement>(null), ks = ['analyst', 'supervisor', 'manager'] as const, what = L('تعديل ترويسة التقارير', 'Report heading changed');
+  return <>
+    <Card title={L('المُعدّ', 'Prepared by')}><form onSubmit={e => { e.preventDefault(); setPreparer(String(new FormData(e.currentTarget).get('prep') ?? '')); toast(L('حُفظ الاسم', 'Name saved')); }}><Field label={L('اسم مُعدّ التقرير', 'Name of the preparer')} hint={L('يظهر على كل تقرير تصدره من هذا الجهاز. اتركه فارغاً لاستخدام اسم حسابك', 'Shown on every report you issue from this device. Leave empty to use your account name')}><input name="prep" maxLength={80} defaultValue={preparer()} /></Field><Btn kind="pri" type="submit">{L('حفظ الاسم', 'Save name')}</Btn></form></Card>
+    {adm ? <><Card title={L('شعار الشركة', 'Company logo')}><div className="row"><img className="rlogo" src={logo()} alt={L('شعار الشركة', 'Company logo')} /><span className="grow mut">{L('يظهر على كل التقارير في كل الأجهزة المرتبطة.', 'Shown on all reports, on every linked device.')}</span><input ref={pick} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void guard(async () => { await saveCfg({ logo: await readLogo(f) }, what); toast(L('حُفظ الشعار', 'Logo saved')); }); }} /><Btn icon={Upload} onClick={() => pick.current?.click()}>{L('تغيير الشعار', 'Change logo')}</Btn>{S.cfg.logo && <Btn icon={RotateCcw} onClick={() => void saveCfg({ logo: '' }, what)}>{L('الشعار الأصلي', 'Original logo')}</Btn>}</div></Card>
+      <Card title={L('الموقّعون', 'Signatories')}><form key={S.cfg.updatedAt} onSubmit={async e => { e.preventDefault(); const d = new FormData(e.currentTarget); await saveCfg(Object.fromEntries(ks.map(k => [k, String(d.get(k) ?? '').trim()])), what); toast(L('حُفظت الأسماء', 'Names saved')); }}><p className="mut">{L('لكل منهم خانة توقيع في آخر كل تقرير. اترك الاسم فارغاً ليُكتب باليد.', 'Each has a signature box at the end of every report. Leave a name empty to write it by hand.')}</p><div className="two">{SIGNERS().map((g, i) => <Field key={ks[i]} label={g.role}><input name={ks[i]} maxLength={80} defaultValue={g.name} /></Field>)}</div><Btn kind="pri" type="submit">{L('حفظ الأسماء', 'Save names')}</Btn></form></Card></> : <p className="mut">{L('الشعار وأسماء الموقّعين يضبطها المدير.', 'The admin sets the logo and the names of the signatories.')}</p>}</>;
 }
 function Limits() {
   const f: [keyof Cfg, string, string][] = [['crit', L('حرج (مخزون الأمان)', 'Critical (safety stock)'), L('الرصيد يساوي هذا الحد أو أقل', 'stock at or below')], ['rop', L('نقطة إعادة الطلب', 'Reorder point'), L('الرصيد يساوي هذا الحد أو أقل', 'stock at or below')], ['auditHigh', L('جرد عاجل', 'Urgent recount'), L('فرق الجرد يساوي هذا الحد أو أكثر', 'variance at or above')], ['auditMed', L('مراجعة الجرد', 'Review count'), L('فرق الجرد يساوي هذا الحد أو أكثر', 'variance at or above')], ['lead', L('مدة التوريد (يوم)', 'Lead time (days)'), L('من الطلب حتى الاستلام', 'from order to receipt')], ['safety', L('أيام الأمان', 'Safety days'), L('تغطية إضافية في الطلب المقترح', 'extra cover in suggested orders')]];
